@@ -278,6 +278,10 @@ func (s *Service) decide(ctx context.Context, viewer Principal, found Repository
 //     callers;
 //  5. anything else is no access.
 func (s *Service) levelFor(ctx context.Context, viewer Principal, found Repository) (Level, error) {
+	return s.levelForSeen(ctx, viewer, found, map[string]bool{})
+}
+
+func (s *Service) levelForSeen(ctx context.Context, viewer Principal, found Repository, seen map[string]bool) (Level, error) {
 	if viewer.IsInstanceAdmin {
 		return LevelAdmin, nil
 	}
@@ -290,30 +294,109 @@ func (s *Service) levelFor(ctx context.Context, viewer Principal, found Reposito
 	if found.OrganizationID == "" && found.OwnerID == viewer.UserID {
 		return LevelOwner, nil
 	}
+	explicit := LevelNone
 	if found.OrganizationID != "" && s.organizationAccess != nil {
-		level, member, err := s.organizationAccess.RepositoryLevel(ctx, found.OrganizationID, viewer.UserID)
+		level, member, err := s.organizationLevel(ctx, viewer, found)
 		if err != nil {
 			return LevelNone, err
 		}
 		if member && level.Allows(LevelRead) {
-			if level > LevelRead {
-				return level, nil
-			}
-			return LevelRead, nil
+			explicit = level
 		}
 	}
-
 	role, granted, err := s.store.RoleFor(ctx, found.ID, viewer.UserID)
 	if err != nil {
 		return LevelNone, err
 	}
 	if granted && role.Allows(LevelRead) {
-		return role, nil
+		if role > explicit {
+			explicit = role
+		}
+	}
+	if explicit > LevelNone && found.UpstreamID == "" {
+		return explicit, nil
+	}
+
+	// A private fork carries explicit access from its upstream. This includes a
+	// direct outside-collaborator grant and a team grant, while public visibility
+	// by itself is intentionally excluded so a private fork cannot be exposed by
+	// a public upstream. The visited set makes malformed fork metadata harmless.
+	if found.UpstreamID != "" && !seen[found.ID] {
+		seen[found.ID] = true
+		upstream, findErr := s.store.FindByID(ctx, found.UpstreamID)
+		if findErr == nil {
+			if inherited, inheritedErr := s.levelForExplicit(ctx, viewer, upstream, seen); inheritedErr != nil {
+				return LevelNone, inheritedErr
+			} else if inherited > explicit {
+				explicit = inherited
+			}
+		}
+	}
+	if explicit > LevelNone {
+		return explicit, nil
 	}
 	if found.Visibility == VisibilityPublic {
 		return LevelRead, nil
 	}
 	return LevelNone, nil
+}
+
+func (s *Service) organizationLevel(ctx context.Context, viewer Principal, found Repository) (Level, bool, error) {
+	if scoped, ok := s.organizationAccess.(RepositoryScopedOrganizationAccess); ok {
+		return scoped.RepositoryLevelForRepository(ctx, found.OrganizationID, found.ID, viewer.UserID)
+	}
+	return s.organizationAccess.RepositoryLevel(ctx, found.OrganizationID, viewer.UserID)
+}
+
+// levelForExplicit resolves only owner, organization, team, and direct-grant
+// access. Public visibility is deliberately left to levelForSeen so it cannot
+// propagate from an upstream into a private fork.
+func (s *Service) levelForExplicit(ctx context.Context, viewer Principal, found Repository, seen map[string]bool) (Level, error) {
+	if viewer.IsInstanceAdmin {
+		return LevelAdmin, nil
+	}
+	if viewer.IsAnonymous() {
+		return LevelNone, nil
+	}
+	if found.OrganizationID == "" && found.OwnerID == viewer.UserID {
+		return LevelOwner, nil
+	}
+	explicit := LevelNone
+	if found.OrganizationID != "" && s.organizationAccess != nil {
+		level, member, err := s.organizationLevel(ctx, viewer, found)
+		if err != nil {
+			return LevelNone, err
+		}
+		if member && level.Allows(LevelRead) {
+			explicit = level
+		}
+	}
+	role, granted, err := s.store.RoleFor(ctx, found.ID, viewer.UserID)
+	if err != nil {
+		return LevelNone, err
+	}
+	if granted && role.Allows(LevelRead) {
+		if role > explicit {
+			explicit = role
+		}
+	}
+	if explicit > LevelNone && found.UpstreamID == "" {
+		return explicit, nil
+	}
+	if found.UpstreamID != "" && !seen[found.ID] {
+		seen[found.ID] = true
+		upstream, findErr := s.store.FindByID(ctx, found.UpstreamID)
+		if findErr == nil {
+			inherited, inheritedErr := s.levelForExplicit(ctx, viewer, upstream, seen)
+			if inheritedErr != nil {
+				return LevelNone, inheritedErr
+			}
+			if inherited > explicit {
+				explicit = inherited
+			}
+		}
+	}
+	return explicit, nil
 }
 
 // List returns one page of the repositories the viewer may read.

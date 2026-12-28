@@ -843,7 +843,7 @@ first release.
 
 ### W2.11 Teams, nested teams, and outside collaborators
 
-- **Status:** not started
+- **Status:** implemented
 - **Deliverable:** Teams within an organization with members, maintainers, description and visibility;
   nested teams with inherited grants and a cycle guard; grants to repositories with a role; deletion with
   a documented effect on grants; the owners team as a managed default; and outside collaborator

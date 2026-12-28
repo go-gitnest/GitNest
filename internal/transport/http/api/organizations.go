@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/go-gitnest/GitNest/internal/organizations"
 	"github.com/go-gitnest/GitNest/internal/repository"
 )
@@ -17,6 +18,26 @@ type OrganizationService interface {
 	AddMember(context.Context, organizations.MemberInput) error
 	ChangeRole(context.Context, organizations.MemberInput) error
 	RemoveMember(context.Context, organizations.MemberInput) error
+}
+
+// OrganizationTeamsService is the optional collaboration half of the
+// organization service. Keeping it separate preserves the W2.10 transport
+// seam for lightweight fakes while the team migration is introduced.
+type OrganizationTeamsService interface {
+	CreateTeam(context.Context, organizations.TeamCreateInput) (organizations.Team, error)
+	GetTeam(context.Context, repository.Principal, string, string) (organizations.Team, error)
+	ListTeams(context.Context, repository.Principal, string) ([]organizations.Team, error)
+	UpdateTeam(context.Context, organizations.TeamUpdateInput) (organizations.Team, error)
+	DeleteTeam(context.Context, repository.Principal, string, audit.RequestContext) error
+	AddTeamMember(context.Context, organizations.TeamMemberInput) error
+	ListTeamMembers(context.Context, repository.Principal, string) ([]organizations.TeamMember, error)
+	ChangeTeamMemberRole(context.Context, organizations.TeamMemberInput) error
+	RemoveTeamMember(context.Context, organizations.TeamMemberInput) error
+	SetTeamParent(context.Context, organizations.TeamParentInput) error
+	GrantTeamRepository(context.Context, organizations.TeamRepositoryInput) error
+	RevokeTeamRepository(context.Context, organizations.TeamRepositoryInput) error
+	InviteOutsideCollaborator(context.Context, organizations.OutsideInvitationInput) (organizations.OutsideInvitation, string, error)
+	AcceptOutsideCollaborator(context.Context, organizations.AcceptOutsideInvitationInput) error
 }
 
 type OrganizationRepositoryService interface {
@@ -210,6 +231,9 @@ func RegisterOrganizations(mux *http.ServeMux, accounts AccountService, owners R
 		}
 		writeAPIJSON(w, http.StatusCreated, false, newRepositoryResponse(created, org.Login, repository.LevelOwner))
 	})
+	if teams, ok := service.(OrganizationTeamsService); ok {
+		registerOrganizationTeams(mux, accounts, owners, service, repos, teams)
+	}
 }
 
 func mutateOrganizationMember(w http.ResponseWriter, r *http.Request, accounts AccountService, owners RepositoryOwnerLookup, service OrganizationService, role organizations.Role) {
