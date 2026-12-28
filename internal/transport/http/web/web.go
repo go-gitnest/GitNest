@@ -36,6 +36,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/i18n"
 	"github.com/go-gitnest/GitNest/internal/identity"
 	"github.com/go-gitnest/GitNest/internal/markdown"
+	"github.com/go-gitnest/GitNest/internal/notifications"
 	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
 )
@@ -137,6 +138,7 @@ type Handler struct {
 	organizationRepos OrganizationRepositoryService
 	activity          ActivityReadService
 	forks             ForkReadService
+	notifications     *notifications.Service
 }
 
 // statusCarrier is implemented by a page that must answer with a status other than 200.
@@ -180,7 +182,7 @@ func NewHandler(repositories RepositoryService, content ContentReader, owners Ow
 		catalogue := i18n.For(locale)
 		pages := map[string]*template.Template{}
 		for _, page := range renderablePages {
-			files := []string{"layout.html", "tree.html", page}
+			files := []string{"layout.html", "tree.html", "notification_subscription.html", page}
 			built, err := template.New("layout.html").Funcs(templateFunctions(catalogue)).ParseFS(templatesFS, prefixEach(files)...)
 			if err != nil {
 				return nil, fmt.Errorf("parse %s for %s: %w", page, locale, err)
@@ -216,7 +218,7 @@ func NewHandler(repositories RepositoryService, content ContentReader, owners Ow
 }
 
 // renderablePages are the templates that define a `content` block.
-var renderablePages = []string{"overview.html", "tree.html", "file.html", "commits.html", "issues.html", "issue.html", "issue_new.html", "labels.html", "milestones.html", "organization.html", "organization_new.html", "settings.html", "transfer.html", "events.html", "forks.html", "error.html"}
+var renderablePages = []string{"overview.html", "tree.html", "file.html", "commits.html", "issues.html", "issue.html", "issue_new.html", "labels.html", "milestones.html", "organization.html", "organization_new.html", "settings.html", "transfer.html", "events.html", "forks.html", "notifications.html", "error.html"}
 
 // prefixEach prefixes each template name with its directory.
 func prefixEach(names []string) []string {
@@ -298,6 +300,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	}
 	if h.forks != nil {
 		mux.HandleFunc("GET /{owner}/{repo}/forks", h.forkList)
+	}
+	if h.notifications != nil {
+		h.registerNotifications(mux)
 	}
 	if _, ok := h.repositories.(RepositoryOperationsService); ok && h.csrf != nil {
 		mux.HandleFunc("GET /{owner}/{repo}/settings/operations", h.repositorySettings)
@@ -702,6 +707,11 @@ func embeddedView(data any) *resolved {
 func (c requestContext) setReadHeaders(cacheable bool, view *resolved) {
 	header := c.writer.Header()
 	header.Set("Content-Type", "text/html; charset=utf-8")
+	if header.Get("Cache-Control") == "private, no-store" {
+		header.Set("Vary", "Cookie, Accept-Encoding")
+		header.Set("X-Robots-Tag", "noindex, nofollow")
+		return
+	}
 	if cacheable {
 		header.Set("Cache-Control", "public, max-age=60")
 		header.Set("Vary", "Accept-Encoding")

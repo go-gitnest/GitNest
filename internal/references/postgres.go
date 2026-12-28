@@ -49,6 +49,34 @@ type RecordInput struct {
 	Written time.Time
 }
 
+// AddedMentionsTx compares a body edit to the recorded recipients before
+// RecordTx replaces them. The caller holds the source row's write lock.
+func AddedMentionsTx(ctx context.Context, tx *sql.Tx, input RecordInput) ([]string, error) {
+	if len(input.MentionIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT DISTINCT candidate.user_id FROM unnest($3::text[]) AS candidate(user_id)
+		WHERE NOT EXISTS (
+		    SELECT 1 FROM issue_mentions m
+		    WHERE m.source_issue_id = $1 AND m.source_comment_id IS NOT DISTINCT FROM $2
+		      AND m.user_id = candidate.user_id::uuid
+		)`, input.SourceIssueID, nullString(input.SourceCommentID), input.MentionIDs)
+	if err != nil {
+		return nil, fmt.Errorf("read newly added mentions: %w", err)
+	}
+	defer rows.Close()
+	var added []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		added = append(added, id)
+	}
+	return added, rows.Err()
+}
+
 // Record replaces the references a text makes.
 //
 // The delete and the insert share one transaction, so a failure leaves the previous set intact rather

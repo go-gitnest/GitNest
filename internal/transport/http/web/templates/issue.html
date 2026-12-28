@@ -52,6 +52,8 @@
   {{ if .Saved }}<p role="status" class="status">{{ T "issues.action.saved" }}</p>{{ end }}
   {{ if .Moved }}<p role="status" class="status">{{ T "issues.moved" }}</p>{{ end }}
   {{ if and .Form.Error (not .Form.CanChange) }}<p role="alert">{{ .Form.Error }}</p>{{ end }}
+  {{ if .SubscriptionError }}<p role="alert">{{ T "notifications.subscription_error" }}</p>{{ end }}
+  {{ template "notification_subscription" .Subscription }}
 
   {{- /*
     The body is the sanitizer's output, produced by W2.1's renderer: raw HTML in a document never

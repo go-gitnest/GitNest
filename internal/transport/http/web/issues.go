@@ -13,6 +13,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/comments"
 	"github.com/go-gitnest/GitNest/internal/i18n"
 	"github.com/go-gitnest/GitNest/internal/issues"
+	"github.com/go-gitnest/GitNest/internal/notifications"
 	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
 )
@@ -79,9 +80,11 @@ type issueDetailView struct {
 		Controls     bodyControls
 	}
 	// Action is where the mutation form posts, and ListHref is the collection it belongs to.
-	Action   string
-	ListHref string
-	Form     issueFormView
+	Action            string
+	ListHref          string
+	Form              issueFormView
+	Subscription      subscriptionForm
+	SubscriptionError bool
 	// CommentList is the conversation, and Comments is what its forms need. Both are empty when the
 	// handler has no comment service, so the section is simply absent.
 	CommentList []commentView
@@ -275,6 +278,15 @@ func (h *Handler) issuePage(c requestContext, view *resolved, found issues.Issue
 		form.Version = found.Version
 		form.CanChange, form.CanDelete = changeFacts(view.level, found, c.viewer())
 		data.Form = form
+		if h.notifications != nil {
+			sub, err := h.notifications.GetSubscription(c.request.Context(), c.viewer(),
+				notifications.Target{RepositoryID: view.row.ID, Number: found.Number})
+			if err == nil {
+				data.Subscription = subscriptionForm{Action: data.Action + "/subscription", CSRF: form.CSRF, Subscription: sub}
+			} else {
+				data.SubscriptionError = true
+			}
+		}
 	}
 	data.Issue.Controls = h.bodyControls(c, view, found, comments.Comment{}, data.Form.CSRF, data.Form.CanChange)
 	h.issueTimeline(c, data)

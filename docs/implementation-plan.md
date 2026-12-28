@@ -273,7 +273,7 @@ Work inside a phase may proceed in parallel once its contracts are stable. For e
 
 Phase 0 and phase 1 are complete. The phase-0 list that stood here is kept only as the record of the order those workstreams were built in.
 
-Phase 1 is complete and its exit criteria are met. Phase 2 is under way. W2.6 records links and eligible mentions, serves both timelines and provides an audited closing path. W2.13 owns notification delivery and W3.18 owns the merge trigger. W2.7–W2.9 are implemented. W2.10 and W2.11 (teams, nested teams, outside collaborators) are implemented, as is W2.12 (repository transfer with target acceptance, and repository templates). W2.15 (audit and activity events, fork list) is implemented. The next unblocked work is **W2.13 (notification inbox)**, followed by W2.14, W2.16, and W2.17.
+Phase 1 is complete and its exit criteria are met. Phase 2 is under way. W2.6 records links and eligible mentions, serves both timelines and provides an audited closing path. W2.13 owns notification delivery and W3.18 owns the merge trigger. W2.7–W2.9 are implemented. W2.10 and W2.11 (teams, nested teams, outside collaborators) are implemented, as is W2.12 (repository transfer with target acceptance, and repository templates). W2.15 (audit and activity events, fork list) is implemented, as is W2.13 (notification inbox, threads, and subscriptions). The next unblocked work is **W2.14 (email delivery through a durable outbox)**, followed by W2.16 and W2.17.
 
 **One workstream is blocked on a decision rather than on work: W2.5b (assignees).** The parity line is `Multiple assignees limited to users with current read access`, and three things the documents do not answer each change what a page shows and what an audit record must say:
 

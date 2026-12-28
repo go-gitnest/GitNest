@@ -355,7 +355,7 @@ func (s *PostgresStore) ListTeamRepositories(ctx context.Context, teamID string)
 
 func (s *PostgresStore) EffectiveTeamLevel(ctx context.Context, organizationID, userID, repositoryID string) (repository.Level, bool, error) {
 	var role sql.NullString
-	err := s.db.QueryRowContext(ctx, `
+	err := s.access.QueryRowContext(ctx, `
 		WITH RECURSIVE team_chain(id,parent_team_id,path) AS (
 			SELECT t.id,t.parent_team_id,ARRAY[t.id] FROM teams t JOIN team_members tm ON tm.team_id=t.id
 			WHERE t.organization_id=$1 AND tm.user_id=$2

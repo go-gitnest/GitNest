@@ -122,6 +122,7 @@ type StoreList struct {
 type StoreEdit struct {
 	RepositoryID string
 	Number       int64
+	ActorID      string
 	// Title and Body are the new values, already validated.
 	Title string
 	Body  string
@@ -391,6 +392,7 @@ func (s *Service) Edit(ctx context.Context, input EditInput) (Issue, error) {
 		Links:           links,
 		RepositoryID:    input.RepositoryID,
 		Number:          input.Number,
+		ActorID:         input.Actor.UserID,
 		Title:           title,
 		Body:            body,
 		ExpectedVersion: input.ExpectedVersion,

@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,6 +23,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/issues"
 	"github.com/go-gitnest/GitNest/internal/labels"
 	"github.com/go-gitnest/GitNest/internal/milestones"
+	"github.com/go-gitnest/GitNest/internal/notifications"
 	"github.com/go-gitnest/GitNest/internal/organizations"
 	platformgit "github.com/go-gitnest/GitNest/internal/platform/git"
 	"github.com/go-gitnest/GitNest/internal/platform/postgres"
@@ -87,7 +89,8 @@ func (a *App) Run(ctx context.Context) error {
 	//
 	// The scratch area is cleared before anything serves, so data left by a
 	// process that died mid-operation cannot outlive the restart.
-	organizationService := organizations.NewService(organizations.NewPostgresStore(db.DB))
+	organizationStore := organizations.NewPostgresStore(db.DB)
+	organizationService := organizations.NewService(organizationStore)
 	layout, err := storage.NewLayout(a.config.RepoRoot, a.config.TmpRoot)
 	if err != nil {
 		return err
@@ -98,7 +101,8 @@ func (a *App) Run(ctx context.Context) error {
 	if err := layout.CleanupTemp(); err != nil {
 		return err
 	}
-	repositories := repository.NewService(repository.NewPostgresStore(db.DB)).
+	repositoryStore := repository.NewPostgresStore(db.DB)
+	repositories := repository.NewService(repositoryStore).
 		WithOrganizationAccess(organizationService).
 		WithTemplateStorage(layout)
 	owners := ownerLookup{accounts: accounts, orgs: organizationService}
@@ -137,20 +141,26 @@ func (a *App) Run(ctx context.Context) error {
 		return fmt.Errorf("prepare the activity service: %w", err)
 	}
 	api.RegisterActivity(mux, accounts, owners, repositories, organizationService, activityService)
-	// The repository service owns fork visibility and is shared by the API and
-	// rendered fork list, so neither transport can invent a second permission rule.
+	inbox := notifications.NewService(db.DB, func(tx *sql.Tx) notifications.RepositoryAccess {
+		return repository.NewService(repositoryStore.WithAccessTransaction(tx)).
+			WithOrganizationAccess(organizations.NewService(organizationStore.WithAccessTransaction(tx)))
+	})
+	api.RegisterNotifications(mux, accounts, owners, repositories, inbox)
+
 	// The issue surface. It is built on the issue service, which answers its own access
 	// questions through the same repository service the other transports call — so a page,
 	// a payload, and a Git operation cannot disagree about who may see what.
 	refs := references.NewService(accounts, repositories)
-	issueService := issues.NewService(repositories, issues.NewPostgresStore(db.DB)).WithReferences(refs)
+	issueService := issues.NewService(repositories, issues.NewPostgresStore(db.DB).WithNotifications(inbox)).
+		WithReferences(refs)
 	api.RegisterIssues(mux, accounts, owners, repositories, issueService)
 
 	// The comment surface, built on the comment service, which answers its own access questions
 	// through the same repository service the other transports call. It depends on the issue service
 	// because a comment is addressed under its issue's number, so the issue's identifier has to be
 	// resolved — through the shared service, which checks the caller's access before it is known.
-	commentService := comments.NewService(repositories, comments.NewPostgresStore(db.DB)).WithReferences(refs)
+	commentService := comments.NewService(repositories, comments.NewPostgresStore(db.DB).WithNotifications(inbox)).
+		WithReferences(refs)
 	api.RegisterComments(mux, accounts, owners, repositories, commentService, issueService)
 	reactionService := reactions.NewService(repositories, reactions.NewPostgresStore(db.DB))
 	api.RegisterReactions(mux, accounts, owners, repositories, reactionService, issueService, commentService)
@@ -191,6 +201,7 @@ func (a *App) Run(ctx context.Context) error {
 		WithOrganizations(organizationService, repositories).
 		WithActivity(activityService).
 		WithForks(repositories).
+		WithNotifications(inbox).
 		WithCSRF(accounts)
 	renderer.Register(mux)
 
