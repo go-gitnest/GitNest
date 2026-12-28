@@ -218,7 +218,7 @@ func NewHandler(repositories RepositoryService, content ContentReader, owners Ow
 }
 
 // renderablePages are the templates that define a `content` block.
-var renderablePages = []string{"overview.html", "tree.html", "file.html", "commits.html", "issues.html", "issue.html", "issue_new.html", "labels.html", "milestones.html", "organization.html", "organization_new.html", "settings.html", "transfer.html", "events.html", "forks.html", "notifications.html", "error.html"}
+var renderablePages = []string{"overview.html", "tree.html", "file.html", "commits.html", "issues.html", "issue.html", "issue_new.html", "labels.html", "milestones.html", "organization.html", "organization_new.html", "settings.html", "transfer.html", "events.html", "forks.html", "notifications.html", "email_settings.html", "error.html"}
 
 // prefixEach prefixes each template name with its directory.
 func prefixEach(names []string) []string {
@@ -303,6 +303,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	}
 	if h.notifications != nil {
 		h.registerNotifications(mux)
+		h.registerEmailSettings(mux)
 	}
 	if _, ok := h.repositories.(RepositoryOperationsService); ok && h.csrf != nil {
 		mux.HandleFunc("GET /{owner}/{repo}/settings/operations", h.repositorySettings)

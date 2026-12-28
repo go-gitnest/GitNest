@@ -414,9 +414,9 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [x] Mark read, mark all read, and unread filtering — P2
 - [x] Notification read state that survives a process restart — P2
 - [x] Durable fan-out that produces one user-visible notification per event — P2
-- [ ] Email delivery through a durable outbox with retry and bounded backoff — P2
-- [ ] Per-user email settings and a digest option — P2
-- [ ] Signed, expiring reply and unsubscribe links — P2
+- [x] Email delivery through a durable outbox with retry and bounded backoff — P2
+- [x] Per-user email settings and a digest option — P2
+- [x] Signed, expiring reply and unsubscribe links — P2
 - [ ] Notification retention window — P8
 - [x] Notification fan-out respecting private repository visibility — P2
 

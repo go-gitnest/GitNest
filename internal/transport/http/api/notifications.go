@@ -12,6 +12,7 @@ import (
 )
 
 func RegisterNotifications(mux *http.ServeMux, accounts AccountService, owners RepositoryOwnerLookup, repos RepositoryService, service *notifications.Service) {
+	registerEmailSettingsRoutes(mux, accounts, service)
 	const inbox = "/api/v1/notifications"
 	const thread = inbox + "/{thread_id}"
 	withSession := func(handle func(http.ResponseWriter, *http.Request, repository.Principal)) http.HandlerFunc {

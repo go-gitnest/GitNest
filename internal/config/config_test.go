@@ -78,6 +78,29 @@ func TestOneVariableDoesNotAffectTheOthers(t *testing.T) {
 	}
 }
 
+func TestSMTPConfigurationLoadsWithoutExposingThePassword(t *testing.T) {
+	cfg := mustLoad(t, map[string]string{
+		EnvSMTPHost: "smtp.example.test", EnvSMTPPort: "2525", EnvSMTPFrom: "gitnest@example.test",
+		EnvSMTPUsername: "mailer", EnvSMTPPassword: "super-secret",
+	})
+	if cfg.SMTP.Host != "smtp.example.test" || cfg.SMTP.Port != 2525 || cfg.SMTP.From != "gitnest@example.test" || cfg.SMTP.Username != "mailer" {
+		t.Fatalf("SMTP configuration = %+v", cfg.SMTP)
+	}
+	for _, secret := range cfg.Secrets() {
+		if secret == "super-secret" {
+			return
+		}
+	}
+	t.Fatal("SMTP password was not registered for redaction")
+}
+
+func TestSMTPHostRequiresFromAddress(t *testing.T) {
+	_, err := LoadFrom(env(map[string]string{EnvSMTPHost: "smtp.example.test"}))
+	if err == nil || !strings.Contains(err.Error(), EnvSMTPFrom) {
+		t.Fatalf("LoadFrom without SMTP from = %v, want an error naming %s", err, EnvSMTPFrom)
+	}
+}
+
 // TestBlankVariableIsRejected pins the rule that an explicitly empty variable is
 // an accident, not a request for the default.
 func TestBlankVariableIsRejected(t *testing.T) {

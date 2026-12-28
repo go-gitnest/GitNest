@@ -34,6 +34,12 @@ const (
 	EnvSSHListen         = "GITNEST_SSH_LISTEN"
 	EnvReadHeaderTimeout = "GITNEST_READ_HEADER_TIMEOUT"
 	EnvShutdownTimeout   = "GITNEST_SHUTDOWN_TIMEOUT"
+	EnvSecretKey         = "GITNEST_SECRET_KEY"
+	EnvSMTPHost          = "GITNEST_SMTP_HOST"
+	EnvSMTPPort          = "GITNEST_SMTP_PORT"
+	EnvSMTPFrom          = "GITNEST_SMTP_FROM"
+	EnvSMTPUsername      = "GITNEST_SMTP_USERNAME"
+	EnvSMTPPassword      = "GITNEST_SMTP_PASSWORD"
 
 	// Connection-pool budget, per docs/architecture/performance.md section 12.
 	// These are startup configuration because the sizing differs per run mode:
@@ -57,6 +63,7 @@ const (
 	defaultSSHListen         = ":2222"
 	defaultReadHeaderTimeout = 5 * time.Second
 	defaultShutdownTimeout   = 10 * time.Second
+	defaultSMTPPort          = 587
 
 	// Connection-pool defaults for the web process (DB-POOL-WEB, DB-IDLE,
 	// DB-LIFETIME, DB-IDLE-TIME, DB-ACQUIRE).
@@ -79,6 +86,15 @@ const (
 	LogLevelWarn  LogLevel = "warn"
 	LogLevelError LogLevel = "error"
 )
+
+// SMTPConfig is the startup configuration used by the worker's mail adapter.
+type SMTPConfig struct {
+	Host     string
+	Port     int
+	From     string
+	Username string
+	Password string
+}
 
 // Config is the validated startup configuration.
 type Config struct {
@@ -117,6 +133,11 @@ type Config struct {
 	// ShutdownTimeout bounds how long a graceful shutdown may take.
 	ShutdownTimeout time.Duration
 
+	// SecretKey signs expiring e-mail action links. It is kept out of logs and
+	// responses through Secrets.
+	SecretKey string
+	SMTP      SMTPConfig
+
 	// DBMaxOpenConns is the hard ceiling on open connections for this process.
 	DBMaxOpenConns int
 	// DBMaxIdleConns is how many idle connections are kept for reuse.
@@ -141,14 +162,19 @@ func (c Config) HTTPAddress() string {
 // failure that echoes the connection string cannot leak its password.
 func (c Config) Secrets() []string {
 	parsed, err := url.Parse(c.DatabaseURL)
-	if err != nil || parsed.User == nil {
-		return nil
+	var secrets []string
+	if err == nil && parsed.User != nil {
+		if password, ok := parsed.User.Password(); ok && password != "" {
+			secrets = append(secrets, password)
+		}
 	}
-	password, ok := parsed.User.Password()
-	if !ok || password == "" {
-		return nil
+	if c.SMTP.Password != "" {
+		secrets = append(secrets, c.SMTP.Password)
 	}
-	return []string{password}
+	if c.SecretKey != "" {
+		secrets = append(secrets, c.SecretKey)
+	}
+	return secrets
 }
 
 // Load reads the startup configuration from the process environment.
@@ -181,6 +207,7 @@ func read(lookup func(name string) (string, bool)) (map[string]string, []error) 
 		EnvHost, EnvPort, EnvPublicURL, EnvDatabaseURL, EnvDataDir, EnvRepoRoot,
 		EnvTmpRoot, EnvLogLevel, EnvSSHListen, EnvReadHeaderTimeout, EnvShutdownTimeout,
 		EnvDBMaxOpenConns, EnvDBMaxIdleConns, EnvDBConnMaxLifetime, EnvDBConnMaxIdleTime, EnvDBAcquireTimeout,
+		EnvSecretKey, EnvSMTPHost, EnvSMTPPort, EnvSMTPFrom, EnvSMTPUsername, EnvSMTPPassword,
 	}
 	present := make(map[string]string, len(names))
 	var errs []error
@@ -241,6 +268,15 @@ func build(present map[string]string) (Config, []error) {
 
 	cfg.ReadHeaderTimeout, errs = durationValue(present, EnvReadHeaderTimeout, defaultReadHeaderTimeout, errs)
 	cfg.ShutdownTimeout, errs = durationValue(present, EnvShutdownTimeout, defaultShutdownTimeout, errs)
+	cfg.SecretKey = valueOr(present, EnvSecretKey, "")
+	cfg.SMTP.Host = valueOr(present, EnvSMTPHost, "")
+	cfg.SMTP.Port, errs = intValue(present, EnvSMTPPort, defaultSMTPPort, 1, 65535, errs)
+	cfg.SMTP.From = valueOr(present, EnvSMTPFrom, "")
+	cfg.SMTP.Username = valueOr(present, EnvSMTPUsername, "")
+	cfg.SMTP.Password = valueOr(present, EnvSMTPPassword, "")
+	if cfg.SMTP.Host != "" && cfg.SMTP.From == "" {
+		errs = append(errs, fmt.Errorf("%s must be set when %s is configured", EnvSMTPFrom, EnvSMTPHost))
+	}
 
 	cfg.DBMaxOpenConns, errs = intValue(present, EnvDBMaxOpenConns, defaultDBMaxOpenConns, 1, 10000, errs)
 	cfg.DBMaxIdleConns, errs = intValue(present, EnvDBMaxIdleConns, defaultDBMaxIdleConns, 0, 10000, errs)

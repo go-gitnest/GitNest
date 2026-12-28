@@ -1,0 +1,15 @@
+{{ define "content" }}
+<h1>{{ T "email_settings.heading" }}</h1>
+{{ if .Error }}<p role="alert">{{ .Error }}</p>{{ end }}
+<form method="post" action="/settings/notifications">
+  <input type="hidden" name="csrf_token" value="{{ .CSRF }}">
+  <label><input type="checkbox" name="enabled"{{ if .Settings.Enabled }} checked{{ end }}> {{ T "email_settings.enabled" }}</label>
+  <label>{{ T "email_settings.digest" }}
+    <select name="digest_mode">
+      <option value="off"{{ if eq .Settings.DigestMode "off" }} selected{{ end }}>{{ T "email_settings.digest_off" }}</option>
+      <option value="daily"{{ if eq .Settings.DigestMode "daily" }} selected{{ end }}>{{ T "email_settings.digest_daily" }}</option>
+    </select>
+  </label>
+  <button type="submit">{{ T "email_settings.save" }}</button>
+</form>
+{{ end }}
