@@ -137,7 +137,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 ### Git over SSH (P2)
 
 - [x] Key-only SSH entry point with no shell, no PTY, and no forwarding — P2
-- [ ] Restricted dispatch to `git-upload-pack` and `git-receive-pack` only — P2
+- [x] Restricted dispatch to `git-upload-pack` and `git-receive-pack` only — P2
 - [x] Repository routing from the requested SSH path with traversal rejection — P2
 - [ ] Deploy keys (repository-scoped, read-only or read-write, one repository each) — P8
 - [x] SSH host key management by the operator — P2
