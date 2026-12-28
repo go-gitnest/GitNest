@@ -117,6 +117,17 @@ const (
 	ActionOrganizationMemberAdded       = "org.member_added"
 	ActionOrganizationMemberRemoved     = "org.member_removed"
 	ActionOrganizationMemberRoleChanged = "org.member_role_changed"
+	ActionTeamCreated                   = "team.created"
+	ActionTeamUpdated                   = "team.updated"
+	ActionTeamDeleted                   = "team.deleted"
+	ActionTeamMemberAdded               = "team.member_added"
+	ActionTeamMemberRemoved             = "team.member_removed"
+	ActionTeamMemberRoleChanged         = "team.member_role_changed"
+	ActionTeamParentChanged             = "team.parent_changed"
+	ActionTeamRepositoryGranted         = "team.repository_granted"
+	ActionTeamRepositoryRevoked         = "team.repository_revoked"
+	ActionOutsideCollaboratorInvited    = "org.outside_collaborator_invited"
+	ActionOutsideCollaboratorAccepted   = "org.outside_collaborator_accepted"
 )
 
 // ActorKind is the kind of principal that acted.

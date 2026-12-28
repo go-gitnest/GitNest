@@ -117,9 +117,9 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [x] Owner, admin, write, and read repository levels — P1
 - [x] Direct collaborators at each level — P1
 - [x] Organization membership granting repository access — P2
-- [ ] Team-to-repository grants with a role — P2
-- [ ] Nested team inheritance with a cycle guard — P2
-- [ ] Outside collaborator grants confined to granted repositories — P2
+- [x] Team-to-repository grants with a role — P2
+- [x] Nested team inheritance with a cycle guard — P2
+- [x] Outside collaborator grants confined to granted repositories — P2
 - [ ] Permission composition for tokens, apps, and installations in one decision function — P4
 - [ ] Same access decision across browser, REST, GraphQL, HTTPS Git, SSH Git, and registries — P4
 - [ ] Permission revocation effective on the next request — P2
@@ -535,18 +535,18 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 
 ### Teams (P2)
 
-- [ ] Create a team with a name and derived slug — P2
-- [ ] Team description and visibility within the organization — P2
-- [ ] Team members and maintainers — P2
-- [ ] Nested teams with inheritance and a cycle guard — P2
-- [ ] Team-to-repository grants with a role — P2
+- [x] Create a team with a name and derived slug — P2
+- [x] Team description and visibility within the organization — P2
+- [x] Team members and maintainers — P2
+- [x] Nested teams with inheritance and a cycle guard — P2
+- [x] Team-to-repository grants with a role — P2
 - [ ] Team review requests resolved to current members at evaluation time — P8
-- [ ] Delete a team with a documented effect on its grants — P2
-- [ ] Organization owners team as a managed default — P2
+- [x] Delete a team with a documented effect on its grants — P2
+- [x] Organization owners team as a managed default — P2
 
 ### Outside collaborators and machine users (P2, P4)
 
-- [ ] Outside collaborator invitation and acceptance — P2
+- [x] Outside collaborator invitation and acceptance — P2
 - [ ] Outside collaborator list per organization — P2
 - [ ] Outside collaborator access confined to the granted repositories — P2
 - [ ] Machine user accounts owned by an organization — P4

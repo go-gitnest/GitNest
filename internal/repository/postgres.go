@@ -33,7 +33,8 @@ const auditSchemaCheckSQL = `
 //
 // The folded name is deliberately absent: it is a lookup key, never a value a
 // caller needs, and leaving it out keeps the scan and the projection in step.
-const repositoryColumns = `id, COALESCE(owner_id::text, ''), COALESCE(organization_id::text, ''), name, description, visibility,
+
+const repositoryColumns = `id, COALESCE(owner_id::text, ''), COALESCE(organization_id::text, ''), COALESCE(upstream_id::text, ''), name, description, visibility,
 	COALESCE(default_branch, ''), storage_id, archived_at IS NOT NULL, created_at, updated_at`
 
 // PostgresStore persists repositories in PostgreSQL.
@@ -50,10 +51,10 @@ func NewPostgresStore(db *sql.DB) *PostgresStore {
 func (s *PostgresStore) Create(ctx context.Context, newRepository New, event audit.Event) (Repository, error) {
 	return s.change(ctx, event, "create the repository", func(tx *sql.Tx) (Repository, error) {
 		found, err := scanRepository(tx.QueryRowContext(ctx, `
-			INSERT INTO repositories (id, owner_id, organization_id, name, name_folded, description, visibility, storage_id)
-			VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8)
+			INSERT INTO repositories (id, owner_id, organization_id, upstream_id, name, name_folded, description, visibility, storage_id)
+			VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9)
 			RETURNING `+repositoryColumns,
-			newRepository.ID, newRepository.OwnerID, newRepository.OrganizationID, newRepository.Name, newRepository.NameFolded,
+			newRepository.ID, newRepository.OwnerID, newRepository.OrganizationID, newRepository.UpstreamID, newRepository.Name, newRepository.NameFolded,
 			newRepository.Description, string(newRepository.Visibility), newRepository.StorageID,
 		))
 		if err != nil {
@@ -238,6 +239,15 @@ func (s *PostgresStore) ListVisible(ctx context.Context, query ListQuery) ([]Rep
 	}
 
 	rows, err := s.db.QueryContext(ctx, `
+		WITH RECURSIVE viewer_teams(id,parent_team_id,path) AS (
+			SELECT t.id,t.parent_team_id,ARRAY[t.id]
+			FROM teams t JOIN team_members tm ON tm.team_id=t.id
+			WHERE $5::uuid IS NOT NULL AND tm.user_id=$5::uuid
+			UNION ALL
+			SELECT parent.id,parent.parent_team_id,child.path || parent.id
+			FROM teams parent JOIN viewer_teams child ON child.parent_team_id=parent.id
+			WHERE NOT parent.id = ANY(child.path)
+		)
 		SELECT `+repositoryColumns+`
 		FROM repositories
 		WHERE ($1::uuid IS NULL OR owner_id = $1::uuid)
@@ -256,6 +266,28 @@ func (s *PostgresStore) ListVisible(ctx context.Context, query ListQuery) ([]Rep
 		                SELECT 1 FROM organization_members om
 		                WHERE om.organization_id = repositories.organization_id AND om.user_id = $5::uuid
 		            )
+		            OR EXISTS (
+		                SELECT 1 FROM team_repository_grants tg JOIN viewer_teams vt ON vt.id=tg.team_id
+		                WHERE tg.repository_id = repositories.id
+		            )
+		            OR EXISTS (
+		                SELECT 1 FROM repository_collaborators uc
+		                WHERE uc.repository_id = repositories.upstream_id AND uc.user_id = $5::uuid
+		            )
+		            OR EXISTS (
+		                SELECT 1 FROM team_repository_grants ug JOIN viewer_teams uv ON uv.id=ug.team_id
+		                WHERE ug.repository_id = repositories.upstream_id
+		            )
+		            OR EXISTS (
+		                SELECT 1 FROM repositories upstream
+		                WHERE upstream.id = repositories.upstream_id AND (
+		                    upstream.owner_id = $5::uuid
+		                    OR EXISTS (
+		                        SELECT 1 FROM organization_members uom
+		                        WHERE uom.organization_id = upstream.organization_id AND uom.user_id = $5::uuid
+		                    )
+	                )
+	            )
 		        ))
 		     OR $6
 		  )
@@ -448,7 +480,7 @@ func scanRepository(row interface{ Scan(...any) error }) (Repository, error) {
 		visibility string
 	)
 	if err := row.Scan(
-		&found.ID, &found.OwnerID, &found.OrganizationID, &found.Name, &found.Description, &visibility,
+		&found.ID, &found.OwnerID, &found.OrganizationID, &found.UpstreamID, &found.Name, &found.Description, &visibility,
 		&found.DefaultBranch, &found.StorageID, &found.Archived, &found.CreatedAt, &found.UpdatedAt,
 	); err != nil {
 		return Repository{}, err

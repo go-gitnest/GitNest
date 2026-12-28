@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/google/uuid"
 )
 
 type PostgresStore struct{ db *sql.DB }
@@ -38,6 +39,19 @@ func (s *PostgresStore) Create(ctx context.Context, n New, event audit.Event) (O
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO organization_members (organization_id,user_id,role) VALUES ($1,$2,'owner')`, n.ID, n.OwnerID); err != nil {
 		return Organization{}, fmt.Errorf("create organization owner: %w", err)
+	}
+	// Every organization starts with a managed owners team. Its membership is
+	// synchronized with owner membership below, so it cannot drift into a second
+	// source of truth.
+	if _, err = tx.ExecContext(ctx, `INSERT INTO teams (id,organization_id,name,slug,description,visibility,is_owners) VALUES ($1,$2,'Owners','owners','Organization owners','secret',TRUE)`, uuid.NewString(), n.ID); err != nil {
+		return Organization{}, fmt.Errorf("create owners team: %w", err)
+	}
+	var ownersTeamID string
+	if err = tx.QueryRowContext(ctx, `SELECT id FROM teams WHERE organization_id=$1 AND is_owners=TRUE`, n.ID).Scan(&ownersTeamID); err != nil {
+		return Organization{}, fmt.Errorf("find owners team: %w", err)
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO team_members(team_id,user_id,role) VALUES($1,$2,'maintainer')`, ownersTeamID, n.OwnerID); err != nil {
+		return Organization{}, fmt.Errorf("create owners team member: %w", err)
 	}
 	if err = audit.Record(ctx, tx, event); err != nil {
 		return Organization{}, err
@@ -155,6 +169,11 @@ func (s *PostgresStore) AddMember(ctx context.Context, orgID, userID string, rol
 		}
 		return err
 	}
+	if role == RoleOwner {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO team_members(team_id,user_id,role) SELECT id,$2,'maintainer' FROM teams WHERE organization_id=$1 AND is_owners=TRUE ON CONFLICT (team_id,user_id) DO UPDATE SET role='maintainer'`, orgID, userID); err != nil {
+			return err
+		}
+	}
 	if err = audit.Record(ctx, tx, event); err != nil {
 		return err
 	}
@@ -198,6 +217,11 @@ func (s *PostgresStore) memberMutation(ctx context.Context, orgID, userID string
 	}
 	if err != nil {
 		return err
+	}
+	if remove || role == RoleMember {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM team_members WHERE team_id IN (SELECT id FROM teams WHERE organization_id=$1 AND is_owners=TRUE) AND user_id=$2`, orgID, userID); err != nil {
+			return err
+		}
 	}
 	if err = audit.Record(ctx, tx, event); err != nil {
 		return err

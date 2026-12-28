@@ -127,10 +127,15 @@ type Repository struct {
 	// retained as the creating account for compatibility with existing rows and
 	// audit attribution, but it never grants access when this field is set.
 	OrganizationID string
-	Name           string
-	Description    string
-	Visibility     Visibility
-	DefaultBranch  string
+	// UpstreamID identifies the repository this fork copied. Explicit grants
+	// on an upstream are inherited by its private forks through the shared
+	// permission service, while public visibility alone never exposes a private
+	// fork.
+	UpstreamID    string
+	Name          string
+	Description   string
+	Visibility    Visibility
+	DefaultBranch string
 	// StorageID addresses the repository's bytes. It is immutable: a rename and
 	// a transfer both leave it unchanged, which is why the storage location
 	// does not move when the name does.
@@ -148,6 +153,7 @@ type New struct {
 	ID             string
 	OwnerID        string
 	OrganizationID string
+	UpstreamID     string
 	Name           string
 	NameFolded     string
 	Description    string
@@ -362,6 +368,14 @@ type Store interface {
 // repository remains independent from the organization package.
 type OrganizationAccess interface {
 	RepositoryLevel(ctx context.Context, organizationID, userID string) (Level, bool, error)
+}
+
+// RepositoryScopedOrganizationAccess adds team and outside-collaborator
+// grants, which are scoped to one organization repository. It is optional so
+// the phase-1 repository service remains usable with a membership-only fake.
+type RepositoryScopedOrganizationAccess interface {
+	OrganizationAccess
+	RepositoryLevelForRepository(ctx context.Context, organizationID, repositoryID, userID string) (Level, bool, error)
 }
 
 // OrganizationStore is implemented by stores that understand organization

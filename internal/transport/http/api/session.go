@@ -266,6 +266,18 @@ func statusFor(err error) (int, string) {
 		return http.StatusUnprocessableEntity, err.Error()
 	case errors.Is(err, organizations.ErrMemberExists):
 		return http.StatusConflict, err.Error()
+	case errors.Is(err, organizations.ErrTeamNotFound), errors.Is(err, organizations.ErrOutsideInvitation), errors.Is(err, organizations.ErrRepositoryNotFound):
+		return http.StatusNotFound, "not found"
+	case errors.Is(err, organizations.ErrTeamsUnavailable):
+		return http.StatusServiceUnavailable, "the database is not migrated"
+	case errors.Is(err, organizations.ErrOwnersTeamProtected), errors.Is(err, organizations.ErrTeamCycle):
+		return http.StatusConflict, err.Error()
+	case errors.Is(err, organizations.ErrTeamNameTaken), errors.Is(err, organizations.ErrTeamMemberExists), errors.Is(err, organizations.ErrOutsideCollaborator):
+		return http.StatusConflict, err.Error()
+	case errors.Is(err, organizations.ErrOrganizationMemberRequired), errors.Is(err, organizations.ErrInvalidTeamVisibility),
+		errors.Is(err, organizations.ErrInvalidTeamRole), errors.Is(err, organizations.ErrTeamMemberNotFound),
+		errors.Is(err, organizations.ErrInvalidTeamGrant):
+		return http.StatusUnprocessableEntity, err.Error()
 	}
 	return 0, ""
 }
