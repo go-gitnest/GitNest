@@ -416,7 +416,7 @@ func (d *Dispatcher) claim(ctx context.Context) ([]outboxItem, error) {
 		  AND COALESCE(ts.mode, 'participating') <> 'ignore'
 		  AND NOT COALESCE(ts.is_muted, FALSE)
 		ORDER BY o.next_attempt_at, o.created_at, o.id
-		LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&userID, &digest)
+		LIMIT 1 FOR UPDATE OF o SKIP LOCKED`).Scan(&userID, &digest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, tx.Commit()
 	}
@@ -442,7 +442,7 @@ func (d *Dispatcher) claim(ctx context.Context) ([]outboxItem, error) {
 		  AND COALESCE(ts.mode, 'participating') <> 'ignore'
 		  AND NOT COALESCE(ts.is_muted, FALSE)
 		ORDER BY o.next_attempt_at, o.created_at, o.id
-		LIMIT $2 FOR UPDATE SKIP LOCKED`, userID, limit)
+		LIMIT $2 FOR UPDATE OF o SKIP LOCKED`, userID, limit)
 	if err != nil {
 		return nil, err
 	}
