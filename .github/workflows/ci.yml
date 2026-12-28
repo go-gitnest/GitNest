@@ -85,18 +85,13 @@ jobs:
         with:
           name: web-dist
           path: web/dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Check the documented budget
-        run: |
-          # docs/architecture/performance.md states the budget for the
-          # interactive bundle. A build that exceeds it fails here rather than in
-          # a reader's browser.
-          budget=200000
-          total=$(find web/dist/assets -name '*.js' -exec cat {} + | wc -c)
-          echo "javascript bytes: $total (budget $budget)"
-          if [ "$total" -gt "$budget" ]; then
-            echo "the interactive bundle exceeds its documented budget"
-            exit 1
-          fi
+        # docs/architecture/performance.md section 3.4 defines WEB-JS-INITIAL as
+        # 250 KiB gzip, with the documented tolerance and checks enforced here.
+        run: node web/scripts/check-bundle-size.mjs
 
   go-build:
     name: Build
@@ -225,7 +220,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U gitnest -d gitnest"
+          --health-cmd "pg_isready -h 127.0.0.1 -U gitnest -d gitnest"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10

@@ -34,24 +34,21 @@ func TestASingleFieldIsTheWholeMessage(t *testing.T) {
 	}
 }
 
-// TestSanitizeRemovesNewlines is the injection defence: a newline in a value would be
-// read as the start of another field, so a message that happened to contain one could
-// forge `READY=1`, or split itself so the field it belonged to never arrived.
-func TestSanitizeRemovesNewlines(t *testing.T) {
+// TestSanitizeTruncatesAtNewlines is the injection defence: a newline in a value would
+// be read as the start of another field, so the value ends before the line break rather
+// than carrying the would-be injected field as ordinary text.
+func TestSanitizeTruncatesAtNewlines(t *testing.T) {
 	for _, input := range []string{
 		"a\nREADY=1",
 		"a\rREADY=1",
 		"a\r\nREADY=1",
-		"a\x00READY=1",
 	} {
-		got := sanitize(input)
-		if strings.ContainsAny(got, "\n\r\x00") {
-			t.Errorf("sanitize(%q) = %q, which still carries a line break", input, got)
+		if got := sanitize(input); got != "a" {
+			t.Errorf("sanitize(%q) = %q, want the first line only", input, got)
 		}
-		// The text survives, so the reason is still readable.
-		if !strings.HasPrefix(got, "a") || !strings.Contains(got, "READY=1") {
-			t.Errorf("sanitize(%q) = %q, which lost the text", input, got)
-		}
+	}
+	if got := sanitize("a\x00READY=1"); got != "aREADY=1" {
+		t.Errorf("sanitize with a NUL = %q, want the other text preserved", got)
 	}
 }
 

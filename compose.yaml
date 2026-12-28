@@ -21,14 +21,15 @@ services:
     healthcheck:
       # A contributor waits for "healthy" rather than guessing how long a cold
       # start takes; `docker compose ps` shows it.
-      test: ["CMD-SHELL", "pg_isready -U gitnest -d gitnest"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U gitnest -d gitnest"]
       interval: 5s
       timeout: 5s
       retries: 10
     volumes:
-      # A named volume, so `docker compose down -v` has something to delete and
-      # a rebuild does not silently start from an empty database.
-      - gitnest-postgres:/var/lib/postgresql/data
+      # PostgreSQL 18 stores its data below /var/lib/postgresql/18/docker, so
+      # mount the parent declared as the image volume. `docker compose down -v`
+      # can then delete the named volume without losing the intended data root.
+      - gitnest-postgres:/var/lib/postgresql
 
 volumes:
   gitnest-postgres:

@@ -127,16 +127,18 @@ func Notify(message string) error {
 
 // sanitize makes a value safe for a notification field.
 //
-// The protocol is newline-delimited `KEY=value` pairs, so a newline inside a value
-// would be read as the start of another field — which is how an error message that
-// happened to contain one could suppress the notification it was attached to. Control
-// characters are dropped for the same reason.
+// A status value is one line. The protocol is newline-delimited `KEY=value` pairs, so
+// truncating at the first newline or carriage return prevents the rest of an error
+// message from becoming inline field text that could forge another field. Other
+// control characters are dropped for the same reason.
 func sanitize(value string) string {
 	var builder strings.Builder
 	builder.Grow(len(value))
 	for _, r := range value {
-		if r == '\n' || r == '\r' || r == 0 {
-			builder.WriteRune(' ')
+		if r == '\n' || r == '\r' {
+			break
+		}
+		if r == 0 {
 			continue
 		}
 		if r < 0x20 || r == 0x7f {

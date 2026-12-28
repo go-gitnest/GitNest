@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import axe from 'axe-core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RepositorySettings } from './settings'
 import type { Translate } from '../messages'
 import { createTranslator } from '../messages'
+import { setCSRFToken } from '../api'
 
 /** The messages a shell would send for the settings area. */
 const messages: Record<string, string> = {
@@ -94,6 +95,7 @@ function renderSettings(): void {
 
 beforeEach(() => {
   vi.unstubAllGlobals()
+  setCSRFToken(undefined)
 })
 
 afterEach(() => {
@@ -114,7 +116,9 @@ describe('the settings surface', () => {
 
     await waitFor(() => expect(screen.getByText('bob')).toBeInTheDocument())
     // The role is rendered from the catalogue rather than as the API's value.
-    expect(screen.getByText('Write')).toBeInTheDocument()
+    const collaborator = screen.getByText('bob').closest('li')
+    if (!(collaborator instanceof HTMLElement)) throw new Error('collaborator list item missing')
+    expect(within(collaborator).getByText('Write')).toBeInTheDocument()
   })
 
   it('submits the settings and reports the saved state', async () => {
@@ -143,7 +147,6 @@ describe('the settings surface', () => {
       { status: 200, body: repository },
     ])
     // The app root sets the token after sign-in; here it is set directly.
-    const { setCSRFToken } = await import('../api')
     setCSRFToken('a-token')
 
     const user = userEvent.setup()

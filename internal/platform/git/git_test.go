@@ -66,7 +66,7 @@ func (h *harness) initBare(storageID string) string {
 	if err != nil {
 		h.t.Fatalf("EnsureRepository: %v", err)
 	}
-	command := exec.Command(h.gitPath, "init", "--bare", "--quiet", path)
+	command := exec.Command(h.gitPath, "init", "--bare", "--quiet", "--initial-branch=main", path)
 	if output, err := command.CombinedOutput(); err != nil {
 		h.t.Fatalf("git init --bare: %v\n%s", err, output)
 	}
@@ -617,7 +617,7 @@ func TestAdmissionControlRefusesRatherThanQueuing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureRepository: %v", err)
 	}
-	if output, err := exec.Command(gitPath, "init", "--bare", "--quiet", path).CombinedOutput(); err != nil {
+	if output, err := exec.Command(gitPath, "init", "--bare", "--quiet", "--initial-branch=main", path).CombinedOutput(); err != nil {
 		t.Fatalf("git init --bare: %v\n%s", err, output)
 	}
 
