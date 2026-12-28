@@ -216,7 +216,7 @@ The table above is the set that must exist before the first frontend workstream 
 | --- | --- | --- |
 | `git-transport` | phase 1 | T3 conformance against a real `git` client |
 | `containers` | phase 5 | T4 container and runtime behaviour, including isolation assertions |
-| `registries` | phase 6 | T5 conformance against native package clients |
+| `registries` | phase 6 (packages, after releases) | T5 conformance against native package clients |
 | `idp-real` | phase 8 | T8 interop against a real identity provider |
 | `load` | phase 10 | T7 load and soak against the reference instance class in [performance.md](performance.md) |
 

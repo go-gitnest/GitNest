@@ -5,6 +5,13 @@
 
 ## Purpose
 
+**Horizon: long-term vision.** Multi-node operation and horizontal scale are recorded
+here so earlier phases do not design themselves into a corner, but they are not part of
+the near-term schedule and no earlier phase waits on them. The single-node baseline is
+the supported deployment for the foreseeable future; this phase is revisited only when
+real instances outgrow it. (Day-one operability — the quick-start deployment path — is
+not deferred to this phase; it ships with the v0.1.0 release at the end of phase 2.)
+
 The baseline deployment stays a single node: one `cmd/gitnest` binary plus PostgreSQL plus repository storage on local disk. This phase makes that baseline operable at size, and adds heavier components only where a workstream genuinely needs them, always with a documented fallback to the single-node baseline. It also defines the constraints that multi-node operation imposes on storage, locking, migrations, and backups, so capacity work does not quietly break correctness.
 
 ## Scope

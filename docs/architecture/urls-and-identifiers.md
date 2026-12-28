@@ -51,7 +51,7 @@ commit-ish; `{sha}` is a full 40-hex commit object ID.
 | `/notifications`, `/notifications?query=...` | Notification inbox and filters | yes |
 | `/explore`, `/topics`, `/topics/{topic}`, `/trending` | Discovery surfaces | yes |
 | `/search?q=...&type=...` | Unified search | yes |
-| `/workspaces`, `/workspaces/new`, `/workspaces/{workspace-id}`, `/workspaces/{workspace-id}/terminal` | Cloud-development surfaces (phase 9) | yes |
+| `/workspaces`, `/workspaces/new`, `/workspaces/{workspace-id}`, `/workspaces/{workspace-id}/terminal` | Cloud-development surfaces (phase 9, long-term vision) | yes |
 | `/organizations/new`, `/organizations/{org}/settings/...` | Organization creation and settings | yes |
 | `/enterprises/{enterprise}/settings/...` | Enterprise administration (phase 8) | yes |
 

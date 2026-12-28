@@ -4,6 +4,12 @@
 **Roadmap file:** docs/roadmap/09-cloud-development.md
 
 ## Purpose
+**Horizon: long-term vision.** This phase is recorded so the design constraints are not
+lost, but it is not part of the near-term schedule and no earlier phase waits on it. It
+is a product-sized effort of its own — a workspace control plane, image builds, and
+isolation hardening — and it is revisited only after the collaboration, pull-request,
+API, and Actions phases are in real use.
+
 Give GitNest its own browser-based development environment: a workspace created from a repository and branch that runs the user's code in an isolated container with a persistent volume, an editor, a terminal, and forwarded ports. It replaces GitHub Codespaces, and it also covers the scratch-space use case that GitHub serves with Gist: an empty workspace with no repository attached. Workspaces execute untrusted user code and are therefore managed by a dedicated control plane outside the web process, with no host or database credentials inside a workspace.
 
 ## Scope

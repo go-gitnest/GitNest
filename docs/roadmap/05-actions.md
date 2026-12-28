@@ -11,6 +11,23 @@ Workflow discovery, schema, and validation; trigger model; job graph; expression
 
 Excluded by product scope: Advanced Security (code scanning, secret scanning, Dependabot), Marketplace distribution and payments, Copilot and AI features, Sponsors. The GitHub Apps framework is in scope but owned by the integrations roadmap, not this one.
 
+## Sequencing: minimal slice first
+
+This phase ships in two slices. The **minimal slice** comes first and is the phase's
+near-term commitment: discover and validate workflow files (W5.1), trigger runs on
+`push`, `pull_request`, and `workflow_dispatch` (W5.2), schedule a basic job graph
+(W5.3), execute steps in the isolated executor (W5.6, with the W5.15 isolation boundary
+and the W5.14 secret handling those steps require), stream logs (W5.11), and report run
+and check status back to pull requests (W5.16). That slice is enough for a repository's
+existing `.github/workflows` to run and gate a merge.
+
+Everything else is **deferred within the phase**, in roughly this order: matrix
+expansion (W5.5), caching and artifacts (W5.10), JavaScript/Docker and composite or
+reusable workflows (W5.7, W5.8), job and service containers (W5.9), concurrency groups
+(W5.12), environments (W5.13), and the full self-hosted runner protocol surface beyond
+what the minimal slice needs (W5.15). Deferred workstreams keep their numbers and their
+acceptance criteria; they are scheduled after the minimal slice is in use, not dropped.
+
 ## Workstreams
 
 ### W5.1 Workflow file discovery and schema validation
@@ -122,7 +139,7 @@ Excluded by product scope: Advanced Security (code scanning, secret scanning, De
 Advanced Security (code scanning, secret scanning, Dependabot alerts and updates); Marketplace actions distribution and payments; Copilot and AI-generated workflows; GitHub-hosted runner billing; the mobile app. Also excluded: running repository-provided hooks, granting a job write access to GitNest's own administrative surface, and reusing a GitHub-hosted runner image registry that this project does not control.
 
 ## Exit criteria
-A repository with a committed `.github/workflows` directory can be pushed to and produce runs for `push`, `pull_request`, `schedule`, `workflow_dispatch`, and tag events. A multi-job workflow with a matrix, a cache, an artifact, a reusable workflow, a service container, and a reported check status completes end to end, with logs streamed live and searchable by step. Every run executes outside the web process under enforced resource limits, receives no host or database credentials, and is cleaned up deterministically on success, failure, timeout, and cancel. Reported status is accurate for the head SHA it names, and the governance phase's required-check gate can consume it without further changes here. Fork pull requests provably receive neither secrets nor a writable workflow token. Integration tests gated by `GITNEST_TEST_DATABASE_URL` plus container-runtime tests cover the allowed and denied cases for secrets, the workflow token, environment approvals, cache isolation, and runner registration.
+The minimal slice is met when a repository with a committed `.github/workflows` directory can be pushed to and produce runs for `push`, `pull_request`, and `workflow_dispatch`, with logs streamed live and a check status reported accurately for the head SHA. The full phase is met when runs also cover `schedule` and tag events, and a multi-job workflow with a matrix, a cache, an artifact, a reusable workflow, a service container, and a reported check status completes end to end, with logs searchable by step. Every run executes outside the web process under enforced resource limits, receives no host or database credentials, and is cleaned up deterministically on success, failure, timeout, and cancel. Reported status is accurate for the head SHA it names, and the governance phase's required-check gate can consume it without further changes here. Fork pull requests provably receive neither secrets nor a writable workflow token. Integration tests gated by `GITNEST_TEST_DATABASE_URL` plus container-runtime tests cover the allowed and denied cases for secrets, the workflow token, environment approvals, cache isolation, and runner registration.
 
 ## Dependency order
 

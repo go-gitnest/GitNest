@@ -8,6 +8,12 @@ Each line ends with the phase that delivers it: `P1`–`P10`, mapping to the roa
 `roadmap/`. A line with no phase is a decided exclusion and appears only under "Decided
 exclusions".
 
+Sequencing within those phase numbers: phase 2 closes with a v0.1.0 release and a quick-start
+deployment path; phase 4 (API and webhooks) follows phase 3 directly; basic code search is
+pulled forward from P7 to just after phase 4; P5 Actions ships a minimal version first (run a
+workflow, logs, status checks) with matrix builds and caches later; P6 releases land before
+packages; P9 and P10 are long-term vision and do not occupy near-term scheduling.
+
 Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repository-hosting.md),
 [02 collaboration](roadmap/02-collaboration.md), [03 pull requests](roadmap/03-pull-requests.md),
 [04 API and extensibility](roadmap/04-api-and-extensibility.md), [05 Actions](roadmap/05-actions.md),
@@ -324,7 +330,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] Pages for a private repository served only to callers with access — P7
 - [ ] Failed build never serves a partial site — P7
 
-## Releases — P6
+## Releases — P6 (first, before packages)
 
 - [ ] Release bound to a tag and an exact commit object ID — P6
 - [ ] Create a tag through the API using the bounded Git runner — P6
@@ -343,7 +349,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] Deleting a release leaves its tag unless deletion is requested explicitly — P6
 - [ ] Tag move does not change the commit a release records — P6
 
-## Packages — P6
+## Packages — P6 (after releases)
 
 - [ ] Package identity by registry kind, owner, name, and version — P6
 - [ ] Content-addressed blob store with reference-counted versions — P6
@@ -368,7 +374,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 
 ## Search and discovery — P7
 
-### Search (P7)
+### Search (P7; basic code search pulled forward to just after phase 4)
 
 - [ ] Repository search over name, description, and topics — P7
 - [ ] Code search over an indexed branch with language detection and path filtering — P7
@@ -414,7 +420,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] Notification retention window — P8
 - [ ] Notification fan-out respecting private repository visibility — P2
 
-## Actions and CI — P5
+## Actions and CI — P5 (minimal version first: run a workflow, logs, status checks; matrix builds and caches later)
 
 ### Workflow model (P5)
 
@@ -652,7 +658,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] Keyboard-usable navigation across the primary surfaces — P1
 - [x] Light and dark themes — P1
 
-## Workspaces (cloud development) — P9
+## Workspaces (cloud development) — P9 (long-term vision)
 
 ### Lifecycle (P9)
 

@@ -4,6 +4,13 @@
 **Roadmap file:** docs/roadmap/04-api-and-extensibility.md
 
 ## Purpose
+This phase follows phase 3 (pull requests) directly, with no other phase interleaved:
+once the reviewed-change workflow exists, external integrations — CI systems, bots, and
+third-party clients — are the next thing users ask for, and they need the public API and
+webhooks defined here. Basic code search (W7.1–W7.3 in
+[07-discovery-and-surfaces.md](07-discovery-and-surfaces.md)) is scheduled immediately
+after this phase, ahead of the remaining phase 7 surfaces.
+
 The versioned REST API defined in stage 1.5 covers the first-party UI. This phase turns it into a stable public contract that third parties can build on: predictable resource shapes, pagination, conditional requests, rate-limit signalling, stable errors, and a documented deprecation policy. It then adds the credential and extension models GitHub-compatible tooling expects — personal access tokens, OAuth apps, GitHub Apps, and webhooks — so CI systems, bots, and integrations can act on GitNest without a human session cookie.
 
 The intended outcome is that an existing GitHub client library or CLI plugin can be pointed at a GitNest instance and work for the resources GitNest implements, and that when it fails, it fails with a documented, machine-readable error rather than an unexpected shape. Compatibility is a contract about the wire format, not about internal structure: GitNest keeps its modular monolith and its own storage, and no phase in this roadmap changes how a domain service decides access.

@@ -340,14 +340,14 @@ The phase order, workstreams, and exit criteria are in [implementation-plan.md](
 | 2 | Issues, organizations, teams, notifications, SSH |
 | 3 | Pull requests, review, merge |
 | 4 | REST, GraphQL, tokens, OAuth and GitHub Apps, webhooks |
-| 5 | Actions |
-| 6 | Packages and releases |
-| 7 | Search, topics, wiki, pages, discussions, projects, insights |
+| 5 | Actions (minimal version first; matrix and caches later) |
+| 6 | Releases first, then packages |
+| 7 | Search, topics, wiki, pages, discussions, projects, insights (basic code search pulled forward to just after phase 4) |
 | 8 | Branch protection, rulesets, 2FA, SSO, SCIM, audit, moderation |
-| 9 | Cloud development workspaces |
-| 10 | Multi-node, object storage, observability, upgrades |
+| 9 | Cloud development workspaces (long-term vision) |
+| 10 | Multi-node, object storage, observability, upgrades (long-term vision) |
 
-Phases are ordered by dependency, not by appeal. Phase 5 and phase 9 both depend on the authorization, storage, and API contracts that phases 1–4 establish.
+Phases are ordered by dependency, not by appeal. Phase 5 and phase 9 both depend on the authorization, storage, and API contracts that phases 1–4 establish. Phase 2 closes with a v0.1.0 release and a quick-start deployment path, phase 4 follows phase 3 directly, and phases 9 and 10 do not occupy near-term scheduling.
 
 ## 17. Decisions to revisit
 
