@@ -954,7 +954,13 @@ first release.
 
 ### W2.17 API stability contract for collaboration surfaces
 
-- **Status:** not started
+- **Status:** implemented as [../reference/api.md](../reference/api.md): path versioning under
+  `/api/v1` with additive-only change within a version, the naming rules the collaboration
+  endpoints already follow, cookie-or-bearer authentication with CSRF on cookie writes, the single
+  error envelope with field errors, `page`/`per_page` pagination with `Link` headers (keyset
+  cursors for conversation lists), `no-store` caching, and the deprecation policy phase 3 and
+  phase 7 rely on. Phase 2 is complete with this workstream, apart from W2.5b (assignees), which
+  remains blocked on the maintainer decisions recorded in the implementation plan.
 - **Deliverable:** The naming, error, and deprecation contract for the phase-2 API surfaces.
 - **Depends on:** the surfaces it governs
 - **Acceptance:** the contract exists and is followed by every collaboration endpoint, and

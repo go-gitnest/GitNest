@@ -113,8 +113,12 @@ func TestSSHKeySettingsAndAPI(t *testing.T) {
 		t.Fatalf("API list = %d, %s", status, body)
 	}
 	status, html, cache := request(http.MethodGet, settings, "", "", session, "")
-	if status != http.StatusOK || cache != "private, no-store" || !strings.Contains(html, "workstation") || !strings.Contains(html, created.Fingerprint) {
-		t.Fatalf("settings list = %d, cache %q, visible key %t", status, cache, strings.Contains(html, created.Fingerprint))
+	// html/template escapes "+" in the base64 fingerprint as &#43;, so accept
+	// either rendering of the same fingerprint.
+	visible := strings.Contains(html, created.Fingerprint) ||
+		strings.Contains(html, strings.ReplaceAll(created.Fingerprint, "+", "&#43;"))
+	if status != http.StatusOK || cache != "private, no-store" || !strings.Contains(html, "workstation") || !visible {
+		t.Fatalf("settings list = %d, cache %q, visible key %t", status, cache, visible)
 	}
 	match := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(html)
 	if len(match) != 2 {

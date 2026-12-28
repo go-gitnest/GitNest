@@ -20,6 +20,7 @@ Every phase must leave the main branch buildable, and every change that alters c
   - [architecture/administration.md](architecture/administration.md) — operator console and CLI surfaces
   - [architecture/packaging.md](architecture/packaging.md) — build, release, upgrade, and how assets ship
   - [reference/events.md](reference/events.md) — audit and webhook event catalogues
+  - [reference/api.md](reference/api.md) — API naming, error, pagination, and deprecation contract
   - [security/threat-model.md](security/threat-model.md) — per-surface threats and required mitigations
   - [glossary.md](glossary.md) — shared vocabulary
   - [parity-checklist.md](parity-checklist.md) — the auditable inventory behind the 1:1 promise
@@ -273,7 +274,7 @@ Work inside a phase may proceed in parallel once its contracts are stable. For e
 
 Phase 0 and phase 1 are complete. The phase-0 list that stood here is kept only as the record of the order those workstreams were built in.
 
-Phase 1 is complete and its exit criteria are met. Phase 2 is under way. W2.6 records links and eligible mentions, serves both timelines and provides an audited closing path. W2.13 owns notification delivery and W3.18 owns the merge trigger. W2.7–W2.9 are implemented. W2.10 and W2.11 (teams, nested teams, outside collaborators) are implemented, as is W2.12 (repository transfer with target acceptance, and repository templates). W2.15 (audit and activity events, fork list) is implemented, as is W2.13 (notification inbox, threads, and subscriptions). W2.14 (email delivery through a durable outbox) is implemented. W2.16 (SSH Git transport) is implemented. The next unblocked work is **W2.17 (API stability contract)**, which closes phase 2 ahead of the v0.1.0 release.
+Phase 1 is complete and its exit criteria are met. Phase 2 is under way. W2.6 records links and eligible mentions, serves both timelines and provides an audited closing path. W2.13 owns notification delivery and W3.18 owns the merge trigger. W2.7–W2.9 are implemented. W2.10 and W2.11 (teams, nested teams, outside collaborators) are implemented, as is W2.12 (repository transfer with target acceptance, and repository templates). W2.15 (audit and activity events, fork list) is implemented, as is W2.13 (notification inbox, threads, and subscriptions). W2.14 (email delivery through a durable outbox) is implemented. W2.16 (SSH Git transport) is implemented. W2.17 (API stability contract, `docs/reference/api.md`) is implemented, which closes phase 2 apart from the blocked W2.5b. The next work is the **v0.1.0 release and quick-start deployment path**, then phase 3 pull requests.
 
 **One workstream is blocked on a decision rather than on work: W2.5b (assignees).** The parity line is `Multiple assignees limited to users with current read access`, and three things the documents do not answer each change what a page shows and what an audit record must say:
 
