@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/go-gitnest/GitNest/internal/references"
 )
 
 // The PostgreSQL implementation.
@@ -71,19 +72,32 @@ func NewPostgresStore(db *sql.DB) *PostgresStore {
 func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (Comment, error) {
 	var created Comment
 	err := s.change(ctx, audit.Event{}, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `
+		// Bind the issue to the repository whose read permission was checked.
+		var id string
+		err := tx.QueryRowContext(ctx, `
 			INSERT INTO issue_comments (id, issue_id, author_id, body)
-			VALUES ($1, $2, $3, $4)`,
-			input.ID, input.IssueID, nullableString(input.AuthorID), input.Body); err != nil {
+			SELECT $1, id, $3, $4 FROM issues WHERE id = $2 AND repository_id = $5
+			RETURNING id`,
+			input.ID, input.IssueID, nullableString(input.AuthorID), input.Body, input.RepositoryID).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
 			return fmt.Errorf("insert the comment: %w", err)
 		}
 		// The read is inside the transaction, so the comment returned is the one that was written
 		// rather than whatever a concurrent change made of it.
-		inserted, readErr := readComment(ctx, tx, `WHERE issue_comments.id = $1`, input.ID)
+		inserted, readErr := readComment(ctx, tx, `WHERE issue_comments.id = $1`, id)
 		if readErr != nil {
 			return readErr
 		}
 		created = inserted
+		if len(input.Links.References)+len(input.Links.MentionIDs) > 0 {
+			return references.RecordTx(ctx, tx, references.RecordInput{
+				SourceIssueID: created.IssueID, SourceCommentID: created.ID, Written: created.CreatedAt,
+				References: input.Links.References, MentionIDs: input.Links.MentionIDs,
+			})
+		}
 		return nil
 	})
 	if err != nil {
@@ -248,7 +262,13 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (Comment, err
 		}
 
 		updated, err = readComment(ctx, tx, `WHERE issue_comments.id = $1`, input.CommentID)
-		return err
+		if err != nil {
+			return err
+		}
+		return references.RecordTx(ctx, tx, references.RecordInput{
+			SourceIssueID: updated.IssueID, SourceCommentID: updated.ID, Written: *updated.EditedAt,
+			References: input.Links.References, MentionIDs: input.Links.MentionIDs,
+		})
 	})
 	if err != nil {
 		return Comment{}, err
@@ -308,6 +328,11 @@ func (s *PostgresStore) Delete(ctx context.Context, input StoreDelete) error {
 		if _, err := tx.ExecContext(ctx,
 			`DELETE FROM comment_revisions WHERE comment_id = $1`, input.CommentID); err != nil {
 			return fmt.Errorf("remove the comment history: %w", err)
+		}
+		if err := references.RecordTx(ctx, tx, references.RecordInput{
+			SourceIssueID: input.IssueID, SourceCommentID: input.CommentID,
+		}); err != nil {
+			return err
 		}
 		return audit.Record(ctx, tx, input.Event)
 	})

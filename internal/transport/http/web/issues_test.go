@@ -108,14 +108,8 @@ func (f *fakeIssueService) List(_ context.Context, _ issues.ListInput) (issues.P
 	return issues.Page{Issues: f.list}, nil
 }
 
-// fakeAccountLookup resolves the actor an audit record names.
-type fakeAccountLookup struct{}
-
-func (fakeAccountLookup) AccountByID(_ context.Context, id string) (identity.User, error) {
-	if id == ownerID {
-		return identity.User{ID: ownerID, Username: "alice", Status: identity.StatusActive}, nil
-	}
-	return identity.User{}, identity.ErrInvalidCredentials
+func (f *fakeIssueService) Timeline(context.Context, issues.TimelineInput) (issues.TimelinePage, error) {
+	return issues.TimelinePage{}, nil
 }
 
 // issueHarness mounts the renderer with the issue surface behind it.
@@ -166,7 +160,7 @@ func newIssueHarness(t *testing.T, level repository.Level) *issueHarness {
 	if err != nil {
 		t.Fatalf("NewHandler: %v", err)
 	}
-	handler = handler.WithIssues(service).WithAccounts(fakeAccountLookup{})
+	handler = handler.WithIssues(service)
 
 	mux := http.NewServeMux()
 	handler.Register(mux)
@@ -322,19 +316,15 @@ func TestThePageReadsThroughTheSharedService(t *testing.T) {
 	}
 }
 
-// TestTheIssueHistoryIsNotShownWithoutALedger covers the nil-reader case, so a handler built
-// without one still renders a working page rather than failing.
-func TestTheIssueHistoryIsNotShownWithoutALedger(t *testing.T) {
+func TestAnEmptyTimelineStillHasAHeading(t *testing.T) {
 	h := newIssueHarness(t, repository.LevelRead)
 
 	recorder := h.get("/alice/my-repo/issues/1")
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", recorder.Code)
 	}
-	// The history heading is present and its empty line stands in, because the reader is a
-	// separate dependency: losing the history is not a reason to lose the issue.
-	if !strings.Contains(recorder.Body.String(), "History") {
-		t.Error("the page has no history section")
+	if !strings.Contains(recorder.Body.String(), "Timeline") {
+		t.Error("the page has no timeline section")
 	}
 }
 

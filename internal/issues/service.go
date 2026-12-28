@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
 	"github.com/google/uuid"
 )
@@ -69,6 +70,8 @@ type Store interface {
 	Delete(ctx context.Context, input StoreDelete) error
 	// Count reports how many issues a repository has in a state.
 	Count(ctx context.Context, repositoryID string, state State) (int, error)
+	TimelineBatch(ctx context.Context, issue Issue, after *Cursor, limit int) ([]TimelineRow, error)
+	Outgoing(ctx context.Context, issueID string) ([]references.Outgoing, error)
 }
 
 // StoreCreate is what the store needs to open an issue.
@@ -82,6 +85,7 @@ type StoreCreate struct {
 	Title        string
 	Body         string
 	AuthorID     string
+	Links        references.Links
 	// Event is the record to write. The store sets its `number` detail once the number is
 	// allocated, because the number is what the store produces.
 	Event audit.Event
@@ -119,6 +123,7 @@ type StoreEdit struct {
 	// Title and Body are the new values, already validated.
 	Title string
 	Body  string
+	Links *references.Links // nil for a title-only change
 	// ExpectedVersion is what the caller read. The update refuses a row whose version has
 	// moved, which is what makes a concurrent edit a visible conflict.
 	ExpectedVersion int
@@ -148,6 +153,7 @@ type StoreDelete struct {
 type Service struct {
 	access AccessService
 	store  Store
+	refs   *references.Service
 	// now is the clock. It is used only for the close timestamp carried in a record;
 	// `created_at` and `updated_at` are the database's, per the typing rule that the
 	// application does not generate "now" when the database can.
@@ -157,6 +163,12 @@ type Service struct {
 // NewService returns a service over an access decision and a store.
 func NewService(access AccessService, store Store) *Service {
 	return &Service{access: access, store: store, now: func() time.Time { return time.Now().UTC() }}
+}
+
+// WithReferences enables resolution of links and mentions on body writes.
+func (s *Service) WithReferences(refs *references.Service) *Service {
+	s.refs = refs
+	return s
 }
 
 // WithClock replaces the clock, for a test.
@@ -207,6 +219,10 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Issue, error) 
 	// transaction and adds to the detail. Making the service responsible for everything except
 	// what only the store can know is what keeps a record valid before it is written — and a
 	// fake store then cannot produce a record the database would refuse.
+	links, err := s.refs.Prepare(ctx, input.Actor, input.RepositoryID, body)
+	if err != nil {
+		return Issue{}, err
+	}
 	id := newIdentifier()
 	event := s.event(input.Actor, audit.ActionIssueCreated, input.Request)
 	event.ScopeID = id
@@ -219,6 +235,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Issue, error) 
 		Title:        title,
 		Body:         body,
 		AuthorID:     input.Actor.UserID,
+		Links:        links,
 		Event:        event,
 	})
 }
@@ -348,7 +365,16 @@ func (s *Service) Edit(ctx context.Context, input EditInput) (Issue, error) {
 		return Issue{}, ErrNoChange
 	}
 
+	var links *references.Links
+	if body != issue.Body {
+		resolved, err := s.refs.Prepare(ctx, input.Actor, input.RepositoryID, body)
+		if err != nil {
+			return Issue{}, err
+		}
+		links = &resolved
+	}
 	return s.store.Edit(ctx, StoreEdit{
+		Links:           links,
 		RepositoryID:    input.RepositoryID,
 		Number:          input.Number,
 		Title:           title,

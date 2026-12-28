@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
 	"github.com/google/uuid"
 )
@@ -50,10 +51,12 @@ type Store interface {
 
 // StoreCreate is what the store needs to write a comment.
 type StoreCreate struct {
-	ID       string
-	IssueID  string
-	AuthorID string
-	Body     string
+	RepositoryID string
+	Links        references.Links
+	ID           string
+	IssueID      string
+	AuthorID     string
+	Body         string
 }
 
 // GetByNumberInput identifies one comment by position.
@@ -86,6 +89,7 @@ type StoreList struct {
 
 // StoreEdit is a body change guarded by version, with the revision to append.
 type StoreEdit struct {
+	Links        references.Links
 	RepositoryID string
 	IssueID      string
 	CommentID    string
@@ -112,11 +116,18 @@ type StoreDelete struct {
 type Service struct {
 	access AccessService
 	store  Store
+	refs   *references.Service
 }
 
 // NewService returns a service over an access decision and a store.
 func NewService(access AccessService, store Store) *Service {
 	return &Service{access: access, store: store}
+}
+
+// WithReferences enables resolution of links and mentions on comment writes.
+func (s *Service) WithReferences(refs *references.Service) *Service {
+	s.refs = refs
+	return s
 }
 
 // CreateInput is a request to write a comment.
@@ -147,11 +158,17 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Comment, error
 		return Comment{}, err
 	}
 
+	links, err := s.refs.Prepare(ctx, input.Actor, input.RepositoryID, body)
+	if err != nil {
+		return Comment{}, err
+	}
 	return s.store.Create(ctx, StoreCreate{
-		ID:       newIdentifier(),
-		IssueID:  input.IssueID,
-		AuthorID: input.Actor.UserID,
-		Body:     body,
+		RepositoryID: input.RepositoryID,
+		Links:        links,
+		ID:           newIdentifier(),
+		IssueID:      input.IssueID,
+		AuthorID:     input.Actor.UserID,
+		Body:         body,
 	})
 }
 
@@ -271,7 +288,12 @@ func (s *Service) Edit(ctx context.Context, input EditInput) (Comment, error) {
 		return Comment{}, ErrNoChange
 	}
 
+	links, err := s.refs.Prepare(ctx, input.Actor, input.RepositoryID, body)
+	if err != nil {
+		return Comment{}, err
+	}
 	return s.store.Edit(ctx, StoreEdit{
+		Links:        links,
 		RepositoryID: input.RepositoryID, IssueID: input.IssueID, CommentID: input.CommentID,
 		Body: body,
 		// The revision holds the body **before** this edit, which is what makes the history a record

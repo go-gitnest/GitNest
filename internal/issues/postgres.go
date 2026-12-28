@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/go-gitnest/GitNest/internal/references"
 )
 
 // The PostgreSQL implementation.
@@ -120,7 +121,18 @@ func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (Issue, e
 		if err != nil {
 			return fmt.Errorf("read the inserted issue: %w", err)
 		}
-		return audit.Record(ctx, tx, input.Event)
+		// These events share the transaction timestamp. Allocate the opening
+		// event's UUIDv7 before its links so it sorts first on the timeline.
+		if err := audit.Record(ctx, tx, input.Event); err != nil {
+			return err
+		}
+		if len(input.Links.References)+len(input.Links.MentionIDs) > 0 {
+			return references.RecordTx(ctx, tx, references.RecordInput{
+				SourceIssueID: created.ID, Written: created.CreatedAt,
+				References: input.Links.References, MentionIDs: input.Links.MentionIDs,
+			})
+		}
+		return nil
 	})
 	if err != nil {
 		return Issue{}, err
@@ -238,6 +250,12 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (Issue, error
 		updated, err = readIssue(ctx, tx, `WHERE issues.id = $1`, id)
 		if err != nil {
 			return fmt.Errorf("read the edited issue: %w", err)
+		}
+		if input.Links != nil {
+			return references.RecordTx(ctx, tx, references.RecordInput{
+				SourceIssueID: updated.ID, Written: updated.UpdatedAt,
+				References: input.Links.References, MentionIDs: input.Links.MentionIDs,
+			})
 		}
 		// No record is written, because the catalogue defines no action for an edit of an
 		// issue's text. `change` skips the write when the action is empty, so the absence is

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
 )
 
@@ -50,7 +51,9 @@ func (f *fakeAccess) Require(_ context.Context, _ repository.Principal, _ string
 
 // fakeStore is an in-memory Store, with the numbering rule the database implements.
 type fakeStore struct {
-	issues map[int64]Issue
+	timeline []TimelineRow
+	outgoing []references.Outgoing
+	issues   map[int64]Issue
 	// next is the counter, mirroring `repositories.next_issue_number`.
 	next int64
 	// events records what the service asked to be written.
@@ -60,6 +63,18 @@ type fakeStore struct {
 	failCreate error
 	// getErr forces a read failure.
 	getErr error
+}
+
+func (f *fakeStore) Outgoing(context.Context, string) ([]references.Outgoing, error) {
+	return f.outgoing, nil
+}
+
+func (f *fakeStore) TimelineBatch(_ context.Context, _ Issue, after *Cursor, limit int) ([]TimelineRow, error) {
+	rows := f.timeline
+	for after != nil && len(rows) > 0 && rows[0].ID <= after.ID {
+		rows = rows[1:]
+	}
+	return rows[:min(len(rows), limit)], nil
 }
 
 func newFakeStore() *fakeStore {

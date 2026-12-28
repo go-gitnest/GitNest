@@ -49,22 +49,29 @@ const (
 	IDOverviewCloneHint   = "overview.clone_hint"
 	IDOverviewTreeHeading = "overview.tree_heading"
 
-	IDIssuesHeading    = "issues.heading"
-	IDIssuesEmpty      = "issues.empty"
-	IDIssuesFilterAll  = "issues.filter.all"
-	IDIssuesFilterOpen = "issues.filter.open"
-	IDIssuesFilterShut = "issues.filter.closed"
-	IDIssuesNumber     = "issues.number"
-	IDIssuesStateOpen  = "issues.state.open"
-	IDIssuesStateShut  = "issues.state.closed"
-	IDIssuesBy         = "issues.by"
-	IDIssuesClosedBy   = "issues.closed_by"
-	IDIssuesHistory    = "issues.history"
-	IDIssuesNoHistory  = "issues.no_history"
-	IDIssuesDeleted    = "issues.deleted"
-	IDIssuesNotFound   = "issues.not_found"
-	IDIssuesMore       = "issues.more"
-	IDIssuesCreateHint = "issues.create_hint"
+	IDIssuesHeading       = "issues.heading"
+	IDIssuesEmpty         = "issues.empty"
+	IDIssuesFilterAll     = "issues.filter.all"
+	IDIssuesFilterOpen    = "issues.filter.open"
+	IDIssuesFilterShut    = "issues.filter.closed"
+	IDIssuesNumber        = "issues.number"
+	IDIssuesStateOpen     = "issues.state.open"
+	IDIssuesStateShut     = "issues.state.closed"
+	IDIssuesBy            = "issues.by"
+	IDIssuesClosedBy      = "issues.closed_by"
+	IDIssuesHistory       = "issues.history"
+	IDIssuesTimelineError = "issues.timeline_error"
+	IDIssuesCommented     = "issues.commented"
+	IDIssuesCommentNumber = "issues.comment_number"
+	IDIssuesReferenced    = "issues.referenced"
+	IDIssuesReferencedBy  = "issues.referenced_by"
+	IDIssuesEarlier       = "issues.earlier"
+	IDIssuesLater         = "issues.later"
+	IDIssuesNoHistory     = "issues.no_history"
+	IDIssuesDeleted       = "issues.deleted"
+	IDIssuesNotFound      = "issues.not_found"
+	IDIssuesMore          = "issues.more"
+	IDIssuesCreateHint    = "issues.create_hint"
 
 	IDMilestonesHeading            = "milestones.heading"
 	IDMilestonesEmpty              = "milestones.empty"
@@ -288,22 +295,29 @@ var enUS = map[string]string{
 	IDRepoNoDescription:     "No description",
 	IDRepoYourPermission:    "Your permission: %s",
 
-	IDIssuesHeading:    "Issues",
-	IDIssuesEmpty:      "There are no issues to show.",
-	IDIssuesFilterAll:  "All",
-	IDIssuesFilterOpen: "Open",
-	IDIssuesFilterShut: "Closed",
-	IDIssuesNumber:     "#%d",
-	IDIssuesStateOpen:  "Open",
-	IDIssuesStateShut:  "Closed",
-	IDIssuesBy:         "opened by",
-	IDIssuesClosedBy:   "closed by",
-	IDIssuesHistory:    "History",
-	IDIssuesNoHistory:  "No changes have been recorded for this issue.",
-	IDIssuesDeleted:    "This issue was deleted.",
-	IDIssuesNotFound:   "There is no issue with that number.",
-	IDIssuesMore:       "More issues",
-	IDIssuesCreateHint: "Open a new issue from the repository's issue list.",
+	IDIssuesHeading:       "Issues",
+	IDIssuesEmpty:         "There are no issues to show.",
+	IDIssuesFilterAll:     "All",
+	IDIssuesFilterOpen:    "Open",
+	IDIssuesFilterShut:    "Closed",
+	IDIssuesNumber:        "#%d",
+	IDIssuesStateOpen:     "Open",
+	IDIssuesStateShut:     "Closed",
+	IDIssuesBy:            "opened by",
+	IDIssuesClosedBy:      "closed by",
+	IDIssuesHistory:       "Timeline",
+	IDIssuesTimelineError: "The timeline could not be loaded.",
+	IDIssuesCommented:     "Commented",
+	IDIssuesCommentNumber: "Comment #%d",
+	IDIssuesReferenced:    "Referenced",
+	IDIssuesReferencedBy:  "Referenced by",
+	IDIssuesEarlier:       "Earlier events",
+	IDIssuesLater:         "Later events",
+	IDIssuesNoHistory:     "No changes have been recorded for this issue.",
+	IDIssuesDeleted:       "This issue was deleted.",
+	IDIssuesNotFound:      "There is no issue with that number.",
+	IDIssuesMore:          "More issues",
+	IDIssuesCreateHint:    "Open a new issue from the repository's issue list.",
 
 	IDMilestonesHeading:            "Milestones",
 	IDMilestonesEmpty:              "This repository has no milestones.",

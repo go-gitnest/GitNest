@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/go-gitnest/GitNest/internal/comments"
 	"github.com/go-gitnest/GitNest/internal/config"
 	"github.com/go-gitnest/GitNest/internal/gittransport"
@@ -25,6 +24,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/platform/postgres"
 	"github.com/go-gitnest/GitNest/internal/platform/storage"
 	"github.com/go-gitnest/GitNest/internal/platform/systemd"
+	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
 	"github.com/go-gitnest/GitNest/internal/transport/http/api"
 	githttp "github.com/go-gitnest/GitNest/internal/transport/http/git"
@@ -125,14 +125,15 @@ func (a *App) Run(ctx context.Context) error {
 	// The issue surface. It is built on the issue service, which answers its own access
 	// questions through the same repository service the other transports call — so a page,
 	// a payload, and a Git operation cannot disagree about who may see what.
-	issueService := issues.NewService(repositories, issues.NewPostgresStore(db.DB))
+	refs := references.NewService(accounts, repositories)
+	issueService := issues.NewService(repositories, issues.NewPostgresStore(db.DB)).WithReferences(refs)
 	api.RegisterIssues(mux, accounts, accounts, repositories, issueService)
 
 	// The comment surface, built on the comment service, which answers its own access questions
 	// through the same repository service the other transports call. It depends on the issue service
 	// because a comment is addressed under its issue's number, so the issue's identifier has to be
 	// resolved — through the shared service, which checks the caller's access before it is known.
-	commentService := comments.NewService(repositories, comments.NewPostgresStore(db.DB))
+	commentService := comments.NewService(repositories, comments.NewPostgresStore(db.DB)).WithReferences(refs)
 	api.RegisterComments(mux, accounts, accounts, repositories, commentService, issueService)
 
 	// The label surface, built on the label service, which answers its own access questions through the
@@ -166,8 +167,7 @@ func (a *App) Run(ctx context.Context) error {
 		WithComments(commentService).
 		WithLabels(labelService).
 		WithMilestones(milestoneService).
-		WithAccounts(accounts).
-		WithAudit(audit.NewReader(db.DB)).
+		WithReferences(refs).
 		WithCSRF(accounts)
 	renderer.Register(mux)
 

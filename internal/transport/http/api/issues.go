@@ -51,6 +51,7 @@ import (
 type IssueService interface {
 	Create(ctx context.Context, input issues.CreateInput) (issues.Issue, error)
 	Get(ctx context.Context, input issues.GetInput) (issues.Issue, error)
+	Timeline(ctx context.Context, input issues.TimelineInput) (issues.TimelinePage, error)
 	List(ctx context.Context, input issues.ListInput) (issues.Page, error)
 	Edit(ctx context.Context, input issues.EditInput) (issues.Issue, error)
 	Close(ctx context.Context, input issues.CloseInput) (issues.Issue, error)
@@ -241,6 +242,38 @@ func issueRoutes(mux *http.ServeMux, accounts AccountService, owners RepositoryO
 			return
 		}
 		writeAPIJSON(w, http.StatusOK, false, newIssueResponse(issue))
+	})
+
+	mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/issues/{number}/timeline", func(w http.ResponseWriter, r *http.Request) {
+		row, principal, ok := resolveIssueRepository(w, r, accounts, owners, repositories)
+		if !ok {
+			return
+		}
+		number, ok := issueNumber(w, r)
+		if !ok {
+			return
+		}
+		page, err := parsePagination(r)
+		if err != nil {
+			writeValidationError(w, err)
+			return
+		}
+		found, err := service.Timeline(r.Context(), issues.TimelineInput{
+			GetInput: issues.GetInput{Actor: principal, RepositoryID: row.ID, Number: number},
+			Page:     page.page, PerPage: page.perPage,
+		})
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		items := make([]timelineResponse, 0, len(found.Events))
+		for _, event := range found.Events {
+			items = append(items, newTimelineResponse(event))
+		}
+		if link := linkHeader(r, page, found.HasMore); link != "" {
+			w.Header().Set("Link", link)
+		}
+		writeAPIJSON(w, http.StatusOK, false, items)
 	})
 
 	mux.HandleFunc("PATCH /api/v1/repos/{owner}/{repo}/issues/{number}", func(w http.ResponseWriter, r *http.Request) {

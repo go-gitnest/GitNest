@@ -9,8 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/go-gitnest/GitNest/internal/i18n"
 	"github.com/go-gitnest/GitNest/internal/issues"
+	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
 )
 
@@ -23,16 +24,8 @@ import (
 // are reads, so they belong here — and rendering them server-side is also what makes them
 // reachable without script, which the accessibility requirements ask for.
 //
-// **Creating, editing, closing, and deleting from a browser go through the interactive bundle**,
-// which calls the same versioned API W2.2b added. That is why the pages below show a hint rather
-// than a form: this package has no CSRF-issuing mutation path, and adding one would be a second
-// way to change an issue alongside the API the React surface already uses.
-//
-// # The history is the audit ledger
-//
-// The detail page shows an issue's recorded changes by reading the ledger for the issue's
-// subject. There is no second history table, and the record outlives the issue — so a page for a
-// deleted issue can still show that it existed and who removed it.
+// The issue service combines the ledger, comments and both directions of
+// visible references into the same timeline the REST API reads.
 //
 // # Access
 //
@@ -96,16 +89,21 @@ type issueDetailView struct {
 	Milestones issueMilestoneView
 	// Saved reports that the reader arrived from a successful change, so a redirect can say so
 	// without a flash store.
-	Saved   bool
-	History []issueHistoryView
+	Saved          bool
+	History        []issueHistoryView
+	Earlier, Later string
+	TimelineError  bool
 }
 
 // issueHistoryView is one recorded change.
 type issueHistoryView struct {
-	Action     string
-	ActorName  string
-	At         string
-	Transition string
+	Action        string
+	ActorName     string
+	At            string
+	Transition    string
+	Href, Label   string
+	CommentHref   string
+	CommentNumber int
 }
 
 // issuePageSize bounds one page of the list.
@@ -122,15 +120,9 @@ func (h *Handler) WithIssues(service IssueService) *Handler {
 	return h
 }
 
-// WithAccounts gives the handler the account lookup the issue history names actors with.
-func (h *Handler) WithAccounts(accounts AccountLookup) *Handler {
-	h.accounts = accounts
-	return h
-}
-
-// WithAudit gives the handler the ledger reader the issue history is read from.
-func (h *Handler) WithAudit(reader *audit.Reader) *Handler {
-	h.audit = reader
+// WithReferences resolves links before Markdown is rendered and cached.
+func (h *Handler) WithReferences(refs *references.Service) *Handler {
+	h.refs = refs
 	return h
 }
 
@@ -142,6 +134,7 @@ func (h *Handler) WithAudit(reader *audit.Reader) *Handler {
 type IssueService interface {
 	Create(ctx context.Context, input issues.CreateInput) (issues.Issue, error)
 	Get(ctx context.Context, input issues.GetInput) (issues.Issue, error)
+	Timeline(ctx context.Context, input issues.TimelineInput) (issues.TimelinePage, error)
 	List(ctx context.Context, input issues.ListInput) (issues.Page, error)
 	Edit(ctx context.Context, input issues.EditInput) (issues.Issue, error)
 	Close(ctx context.Context, input issues.CloseInput) (issues.Issue, error)
@@ -252,7 +245,7 @@ func (h *Handler) issuePage(c requestContext, view *resolved, found issues.Issue
 	// The body goes through W2.1's renderer, which escapes raw HTML and sanitizes the rest. The
 	// result is marked safe **only** because that sanitizer ran, and it is placed as element content
 	// by the template.
-	data.Issue.RenderedBody = h.markdown.Render(found.Body)
+	data.Issue.RenderedBody = h.issueMarkdown(c, view, found.Number, found.Body)
 
 	data.Action = h.issueHref(view, found.Number)
 	data.ListHref = h.issuesHref(view, "")
@@ -260,13 +253,14 @@ func (h *Handler) issuePage(c requestContext, view *resolved, found issues.Issue
 	// answers come from outside this function: the token from the issuer, the permission from the
 	// repository level the read already resolved and the issue's own author.
 	if form, issued := h.formFor(c); issued {
+		form.Title, form.Body = found.Title, found.Body
 		form.Version = found.Version
 		form.CanChange, form.CanDelete = changeFacts(view.level, found, c.viewer())
 		if form.CanChange {
 			data.Form = form
 		}
 	}
-	data.History = h.issueHistory(c.request.Context(), c, found)
+	h.issueTimeline(c, data)
 	// The conversation and the labels are assembled last, because their forms need the token and the
 	// permission the issue's own form computed — one decision, shared by every section.
 	data.CommentList, data.Comments = h.commentSection(c, view, found, data.Form)
@@ -275,78 +269,61 @@ func (h *Handler) issuePage(c requestContext, view *resolved, found issues.Issue
 	return data
 }
 
-// issueHistory reads an issue's recorded changes from the ledger.
-//
-// A failure to read the ledger is not a failure of the page: the issue itself is readable, and
-// losing its history would be a worse outcome than showing it without one. The error is therefore
-// swallowed deliberately, and the template renders its "no history" line — which is the same thing
-// a newly opened issue shows, so the page cannot be distinguished from a working one by a reader.
-func (h *Handler) issueHistory(ctx context.Context, c requestContext, issue issues.Issue) []issueHistoryView {
-	if h.audit == nil {
-		return nil
+func (h *Handler) issueMarkdown(c requestContext, view *resolved, number int64, body string) template.HTML {
+	if h.refs != nil {
+		body = h.refs.Linkify(c.request.Context(), c.viewer(), references.Local{
+			RepositoryID: view.row.ID, IssueNumber: number, OwnerName: view.owner.Username,
+			RepositoryName: view.row.Name, BasePath: h.basePath,
+		}, body)
 	}
-	entries, err := h.audit.ForSubject(ctx, audit.SubjectIssue, issue.ID)
+	return h.markdown.Render(body)
+}
+
+func (h *Handler) issueTimeline(c requestContext, data *issueDetailView) {
+	page, _ := strconv.Atoi(c.request.URL.Query().Get("timeline_page"))
+	page = max(page, 1)
+	found, err := h.issues.Timeline(c.request.Context(), issues.TimelineInput{
+		GetInput: issues.GetInput{Actor: c.viewer(), RepositoryID: data.row.ID, Number: data.Issue.Number},
+		Page:     page, PerPage: issuePageSize,
+	})
 	if err != nil {
-		return nil
+		data.TimelineError = true
+		return
 	}
-
-	// Names are resolved from the accounts the ledger names, so the history reads as people
-	// rather than as identifiers.
-	names := map[string]string{}
-	history := make([]issueHistoryView, 0, len(entries))
-	for _, entry := range entries {
+	if page > 1 {
+		data.Earlier = data.Action + "?timeline_page=" + strconv.Itoa(page-1) + "#timeline"
+	}
+	if found.HasMore {
+		data.Later = data.Action + "?timeline_page=" + strconv.Itoa(page+1) + "#timeline"
+	}
+	for _, event := range found.Events {
 		row := issueHistoryView{
-			Action: entry.Action,
-			At:     entry.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"),
+			Action: event.Action, ActorName: event.ActorName, At: formatPageTime(event.CreatedAt),
+			CommentNumber: event.CommentNumber,
 		}
-		if entry.ActorID != "" {
-			if name, found := names[entry.ActorID]; found {
-				row.ActorName = name
-			} else if account, err := h.accounts.AccountByID(ctx, entry.ActorID); err == nil {
-				row.ActorName = account.Username
-				names[entry.ActorID] = account.Username
-			}
+		if event.From != "" && event.To != "" {
+			row.Transition = event.From + " → " + event.To
 		}
-		// The state transition, when the record carries one, so a reader sees `open → closed`
-		// rather than having to know what `issue.closed` means.
-		row.Transition = transitionOf(entry.Detail)
-		history = append(history, row)
+		if event.Number != 0 {
+			name := event.Owner + "/" + event.Repository
+			number := strconv.FormatInt(event.Number, 10)
+			row.Label = name + "#" + number
+			row.Href = h.basePath + "/" + name + "/issues/" + number
+		}
+		switch event.Action {
+		case issues.Referenced:
+			row.Action = c.catalogue().T(i18n.IDIssuesReferenced)
+		case issues.CrossReferenced:
+			row.Action = c.catalogue().T(i18n.IDIssuesReferencedBy)
+			row.CommentHref = row.Href
+		case issues.Commented:
+			row.Action = c.catalogue().T(i18n.IDIssuesCommented)
+		}
+		if row.CommentNumber > 0 {
+			row.CommentHref += "#issuecomment-" + strconv.Itoa(row.CommentNumber)
+		}
+		data.History = append(data.History, row)
 	}
-	return history
-}
-
-// transitionOf renders a recorded state change, or the empty string when there is none.
-//
-// **The detail is decoded from JSON, so it arrives as a `map[string]any` and not as the
-// `audit.Change` the writer put in.** A type assertion against `audit.Change` therefore never
-// matched, and the transition was silently absent from every history — the defect the end-to-end
-// test caught, because the domain test asserted the record's shape while only this test observed
-// what a reader is actually shown.
-//
-// Both shapes are accepted, so the reader does not depend on which side of the serialization it
-// sits on.
-func transitionOf(detail map[string]any) string {
-	raw, found := detail["state"]
-	if !found {
-		return ""
-	}
-	if fields, ok := raw.(map[string]any); ok {
-		return renderTransition(fields["from"], fields["to"])
-	}
-	if change, ok := raw.(audit.Change); ok {
-		return renderTransition(change.From, change.To)
-	}
-	return ""
-}
-
-// renderTransition formats a pair of states.
-func renderTransition(from, to any) string {
-	fromText, fromOK := from.(string)
-	toText, toOK := to.(string)
-	if !fromOK || !toOK || fromText == "" || toText == "" {
-		return ""
-	}
-	return fromText + " → " + toText
 }
 
 // issuesHref is the list path, optionally filtered.

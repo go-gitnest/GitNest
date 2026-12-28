@@ -32,11 +32,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/go-gitnest/GitNest/internal/gittransport"
 	"github.com/go-gitnest/GitNest/internal/i18n"
 	"github.com/go-gitnest/GitNest/internal/identity"
 	"github.com/go-gitnest/GitNest/internal/markdown"
+	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
 )
 
@@ -111,11 +111,7 @@ type Handler struct {
 	// issues serves the issue read surfaces. It is nil when the caller did not provide one, in
 	// which case the issue routes are not registered rather than serving a broken page.
 	issues IssueService
-	// accounts resolves an identifier to an account, which the issue history needs to name an
-	// actor. It is the same service the read surfaces already resolve a session with.
-	accounts AccountLookup
-	// audit reads the ledger, which is the record of an issue's state changes.
-	audit *audit.Reader
+	refs   *references.Service
 	// csrf issues the token a state-changing form must carry. A handler without one renders the
 	// read surfaces and simply offers no forms, so the dependency is optional where the others
 	// are required.
@@ -137,14 +133,6 @@ type Handler struct {
 // is told a change succeeded when it did not.
 type statusCarrier interface {
 	httpStatus() int
-}
-
-// AccountLookup resolves an account from its identifier.
-//
-// It is separate from `OwnerLookup`, which resolves by username for a route: a history record
-// names an account by identifier, and the two lookups answer different questions.
-type AccountLookup interface {
-	AccountByID(ctx context.Context, id string) (identity.User, error)
 }
 
 // NewHandler prepares the templates and returns a handler.
