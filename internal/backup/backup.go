@@ -697,7 +697,10 @@ func measureTree(root string) (measurement, error) {
 	return measured, err
 }
 
-// copyTree copies a directory tree, preserving modes.
+// copyTree copies a directory tree with exact owner-only directory permissions.
+// Files also have their owner write bit removed, so a copied set stays private
+// and read-only even when the source repository was shared or a destination entry
+// already existed.
 //
 // It is a copy rather than a link, an archive, or a rename, because the set has to
 // survive the source being deleted — that is what a backup is for. Symbolic links are
@@ -723,11 +726,14 @@ func copyTree(source, target string) (measurement, error) {
 
 		switch {
 		case entry.IsDir():
-			info, err := entry.Info()
-			if err != nil {
+			const mode = 0o700
+			if err := os.MkdirAll(destination, mode); err != nil {
 				return err
 			}
-			return os.MkdirAll(destination, info.Mode().Perm())
+			// MkdirAll leaves an existing directory's mode unchanged and the
+			// process umask may have removed bits from a new one. Chmod makes the
+			// owner-only mode exact in both cases.
+			return os.Chmod(destination, mode)
 		case entry.Type()&os.ModeSymlink != 0:
 			link, err := os.Readlink(path)
 			if err != nil {
@@ -767,9 +773,16 @@ func copyFile(source, destination string, counted *measurement) error {
 	// original with the write bit removed for the owner: a set is not modified
 	// after it is written, and a read-only copy makes an accidental edit fail loudly
 	// rather than silently invalidate the digest.
-	mode := info.Mode().Perm() &^ 0o200
+	mode := info.Mode().Perm() & 0o700 &^ 0o200
 	to, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
 	if err != nil {
+		return err
+	}
+	// OpenFile does not replace the mode of an existing destination, and the
+	// process umask can weaken a newly created one. Chmod makes the read-only,
+	// owner-only mode exact before any copied bytes become part of the set.
+	if err := os.Chmod(destination, mode); err != nil {
+		_ = to.Close()
 		return err
 	}
 

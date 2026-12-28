@@ -563,10 +563,15 @@ func TestTheArtifactsAreProtected(t *testing.T) {
 		t.Fatalf("walk the set: %v", err)
 	}
 
-	// The read-only attribute really is in force: writing to an artifact fails.
-	dump := filepath.Join(w.target, backup.DatabaseName)
-	if err := os.WriteFile(dump, []byte("an edit"), 0o600); err == nil {
-		t.Error("an artifact was writable, so the read-only protection is not applied")
+	// Root can write a read-only POSIX file despite its mode bits, so this check
+	// cannot prove the protection in a root-run test. Windows returns -1 from
+	// Geteuid and still runs the check against its read-only attribute.
+	if os.Geteuid() != 0 {
+		// The read-only attribute really is in force: writing to an artifact fails.
+		dump := filepath.Join(w.target, backup.DatabaseName)
+		if err := os.WriteFile(dump, []byte("an edit"), 0o600); err == nil {
+			t.Error("an artifact was writable, so the read-only protection is not applied")
+		}
 	}
 }
 

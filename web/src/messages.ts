@@ -23,7 +23,6 @@ export type Translate = (id: string, ...args: unknown[]) => string
 export function createTranslator(messages: Messages): Translate {
   return (id, ...args) => {
     const message = messages[id] ?? id
-    if (args.length === 0) return message
     let index = 0
     return message.replace(/%s/g, () => {
       const value = args[index]

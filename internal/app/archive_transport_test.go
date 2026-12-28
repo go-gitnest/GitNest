@@ -157,7 +157,7 @@ func TestArchivedRepositoryRefusesARealPush(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureRepository: %v", err)
 	}
-	if output, err := exec.Command(gitPath, "init", "--bare", "--quiet", storagePath).CombinedOutput(); err != nil {
+	if output, err := exec.Command(gitPath, "init", "--bare", "--quiet", "--initial-branch=main", storagePath).CombinedOutput(); err != nil {
 		t.Fatalf("git init --bare: %v\n%s", err, output)
 	}
 	seedIntoBare(t, gitPath, storagePath, "# archived\n")
@@ -284,7 +284,7 @@ func TestArchivedRepositoryStillClonesAndFetches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureRepository: %v", err)
 	}
-	if output, err := exec.Command(gitPath, "init", "--bare", "--quiet", storagePath).CombinedOutput(); err != nil {
+	if output, err := exec.Command(gitPath, "init", "--bare", "--quiet", "--initial-branch=main", storagePath).CombinedOutput(); err != nil {
 		t.Fatalf("git init --bare: %v\n%s", err, output)
 	}
 	seedIntoBare(t, gitPath, storagePath, "# readable\n")

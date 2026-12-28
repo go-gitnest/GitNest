@@ -107,7 +107,7 @@ func startSettingsInstance(t *testing.T, visibility repository.Visibility) *sett
 		cancel()
 		t.Fatalf("EnsureRepository: %v", err)
 	}
-	if output, err := exec.Command(gitPath, "init", "--bare", "--quiet", storageDir).CombinedOutput(); err != nil {
+	if output, err := exec.Command(gitPath, "init", "--bare", "--quiet", "--initial-branch=main", storageDir).CombinedOutput(); err != nil {
 		cancel()
 		t.Fatalf("git init --bare: %v\n%s", err, output)
 	}

@@ -4,6 +4,7 @@ import axe from 'axe-core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './app'
 import type { BootPayload } from './boot'
+import { setCSRFToken } from './api'
 
 /** The messages a shell would send for the create area. */
 const messages: Record<string, string> = {
@@ -53,6 +54,7 @@ function stubFetch(responses: { status: number; body: unknown }[]): ReturnType<t
 
 beforeEach(() => {
   vi.unstubAllGlobals()
+  setCSRFToken(undefined)
 })
 
 afterEach(() => {
@@ -140,7 +142,6 @@ describe('the create surface', () => {
 
   it('reports a rejected name against its field', async () => {
     stubFetch([
-      { status: 200, body: { user: { username: 'alice' }, csrf_token: 'csrf-token' } },
       {
         status: 422,
         body: { message: 'the request is not valid', errors: [{ field: 'name', message: 'repository name is reserved' }] },

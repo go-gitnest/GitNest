@@ -80,7 +80,7 @@ func renderedInstance(t *testing.T) (string, gitRepository, gitRepository, *byte
 			cancel()
 			t.Fatalf("EnsureRepository(%s): %v", spec.name, err)
 		}
-		if _, err := exec.Command(gitPath, "init", "--bare", "--quiet", path).CombinedOutput(); err != nil {
+		if _, err := exec.Command(gitPath, "init", "--bare", "--quiet", "--initial-branch=main", path).CombinedOutput(); err != nil {
 			cancel()
 			t.Fatalf("git init --bare: %v", err)
 		}
