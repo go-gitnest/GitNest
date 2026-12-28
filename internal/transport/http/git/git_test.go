@@ -50,7 +50,7 @@ func (f *fakeRunner) Run(_ context.Context, request platformgit.Request) (platfo
 	if request.Stdin != nil {
 		// Bounded generously: the transport's own limit is what this is meant to
 		// observe, so the fake must not impose one of its own.
-		read, err := io.ReadAll(io.LimitReader(request.Stdin, maxPushBytes+maxCommandSectionBytes))
+		read, err := io.ReadAll(io.LimitReader(request.Stdin, maxPushBytes+1))
 
 		f.mu.Lock()
 		f.stdin = read

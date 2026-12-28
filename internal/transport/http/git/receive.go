@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-gitnest/GitNest/internal/gittransport"
 	platformgit "github.com/go-gitnest/GitNest/internal/platform/git"
 	"github.com/go-gitnest/GitNest/internal/repository"
 )
@@ -25,23 +26,10 @@ func serviceLineFor(service string) []byte {
 	return []byte("# service=" + service + "\n")
 }
 
-// Push limits, from the performance document's table.
 const (
-	// maxPushBytes is GIT-PUSH-BYTES: pack bytes accepted per push. The check
-	// runs on `Content-Length` and again on the streamed bytes, so a client that
-	// lies about its length or streams without one is still stopped.
-	maxPushBytes = 2 << 30 // 2 GiB
-	// maxObjectBytes is GIT-OBJECT-BYTES: the largest single object accepted.
-	// Git enforces it through `receive.maxInputSize`.
-	maxObjectBytes = 2 << 30 // 2 GiB
-	// maxRefsPerPush is GIT-REFS: refs changed per push. The ref transaction is
-	// all-or-nothing, so refusing a push is enough to leave every ref alone.
-	maxRefsPerPush = 100
-	// maxCommandSectionBytes bounds the update-command section this process
-	// reads before it hands the stream to Git. A well-formed section is a few
-	// hundred bytes per ref; the bound stops a client from making this process
-	// buffer without limit before Git sees anything.
-	maxCommandSectionBytes = 64 << 10
+	maxPushBytes   = gittransport.MaxPushBytes
+	maxObjectBytes = gittransport.MaxObjectBytes
+	maxRefsPerPush = gittransport.MaxRefsPerPush
 )
 
 // errRequestTooLarge reports a push whose body exceeded the accepted size.
@@ -49,51 +37,6 @@ const (
 // It is a sentinel so the handler can answer `413` rather than a generic server
 // error: the client's request was simply too big, and saying so is useful.
 var errRequestTooLarge = errors.New("the push exceeded the accepted size")
-
-// errCommandSectionInvalid reports an update section this process refused.
-var errCommandSectionInvalid = errors.New("the push was refused")
-
-// refCommand is one ref update a push asks for.
-type refCommand struct {
-	oldValue string
-	newValue string
-	ref      string
-}
-
-// deleted reports whether the command removes the ref.
-func (c refCommand) deleted() bool {
-	return isZeroObjectID(c.newValue)
-}
-
-// isZeroObjectID reports whether an object identifier is the all-zero value Git
-// uses for "absent", in either the SHA-1 or the SHA-256 width.
-func isZeroObjectID(value string) bool {
-	if value == "" {
-		return false
-	}
-	for i := 0; i < len(value); i++ {
-		if value[i] != '0' {
-			return false
-		}
-	}
-	return len(value) == 40 || len(value) == 64
-}
-
-// validObjectID reports whether a value is a well-formed object identifier.
-func validObjectID(value string) bool {
-	if len(value) != 40 && len(value) != 64 {
-		return false
-	}
-	for i := 0; i < len(value); i++ {
-		c := value[i]
-		switch {
-		case c >= '0' && c <= '9', c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
-		default:
-			return false
-		}
-	}
-	return true
-}
 
 // receivePack handles a push.
 //
@@ -129,7 +72,7 @@ func (h *Handler) receivePack(w http.ResponseWriter, r *http.Request) {
 	// ran past it is the client's fault and deserves a 413, while a generic
 	// read failure would be reported as a server error.
 	body := &boundedBody{source: r.Body, remaining: h.pushByteLimit}
-	commands, replay, err := readCommandSection(body)
+	commands, replay, err := gittransport.ReadCommandSection(body)
 	if err != nil {
 		h.writePushRefusal(w, found, err)
 		h.recordPushOutcome(found, nil, pushOutcome{Refused: err.Error()})
@@ -145,7 +88,7 @@ func (h *Handler) receivePack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, command := range commands {
-		if err := validateRefCommand(command); err != nil {
+		if err := gittransport.ValidateRefCommand(command); err != nil {
 			writeProtocolError(w, http.StatusBadRequest, "the push contains an update this server does not accept")
 			h.recordPushOutcome(found, commands, pushOutcome{Refused: err.Error()})
 			return
@@ -196,17 +139,17 @@ type pushOutcome struct {
 // The durable record of a ref update — an activity entry, a push event, and the
 // job that refreshes dependent state — belongs to later phases; the structured
 // log is what an operator can act on today.
-func (h *Handler) recordPushOutcome(found repository.Repository, commands []refCommand, outcome pushOutcome) {
+func (h *Handler) recordPushOutcome(found repository.Repository, commands []gittransport.RefCommand, outcome pushOutcome) {
 	refs := make([]any, 0, len(commands))
 	for _, command := range commands {
-		refs = append(refs, command.ref)
+		refs = append(refs, command.Ref)
 	}
 	change := make([]any, 0, len(commands))
 	for _, command := range commands {
 		switch {
-		case command.deleted():
+		case command.Deleted():
 			change = append(change, "deleted")
-		case isZeroObjectID(command.oldValue):
+		case gittransport.IsZeroObjectID(command.OldValue):
 			change = append(change, "created")
 		default:
 			change = append(change, "updated")
@@ -281,153 +224,6 @@ func (b *boundedBody) Read(p []byte) (int, error) {
 
 func (b *boundedBody) Close() error {
 	return b.source.Close()
-}
-
-// readCommandSection reads the update-command section of a push.
-//
-// It returns the commands and the exact bytes it consumed, so the caller can
-// replay them to Git: the child must receive the request byte for byte, and
-// reading ahead is the only way to validate the commands before the process
-// starts. The pack stream that follows is not read here.
-func readCommandSection(body io.Reader) ([]refCommand, []byte, error) {
-	consumed := make([]byte, 0, 256)
-	scratch := make([]byte, 4)
-
-	var commands []refCommand
-	for {
-		if len(consumed) > maxCommandSectionBytes {
-			return nil, consumed, fmt.Errorf("%w: the update section is larger than %d bytes",
-				errCommandSectionInvalid, maxCommandSectionBytes)
-		}
-
-		if _, err := io.ReadFull(body, scratch); err != nil {
-			return nil, consumed, fmt.Errorf("%w: %v", errCommandSectionInvalid, err)
-		}
-		length, err := strconv.ParseUint(string(scratch), 16, 32)
-		if err != nil {
-			return nil, consumed, fmt.Errorf("%w: the update section is malformed", errCommandSectionInvalid)
-		}
-		consumed = append(consumed, scratch...)
-
-		switch length {
-		case 0:
-			// A flush packet ends the command section. The pack that follows is
-			// not read here: the child consumes it through the bounded reader,
-			// which is what keeps the total inside the push bound.
-			return commands, consumed, nil
-		case 1, 2:
-			// A delimiter or response-end packet has no place in a push.
-			return nil, consumed, fmt.Errorf("%w: unexpected packet in the update section", errCommandSectionInvalid)
-		}
-		if length < 4 {
-			return nil, consumed, fmt.Errorf("%w: the update section is malformed", errCommandSectionInvalid)
-		}
-
-		payloadLength := int(length) - 4
-		if len(consumed)+payloadLength > maxCommandSectionBytes {
-			return nil, consumed, fmt.Errorf("%w: the update section is larger than %d bytes",
-				errCommandSectionInvalid, maxCommandSectionBytes)
-		}
-		payload := make([]byte, payloadLength)
-		if _, err := io.ReadFull(body, payload); err != nil {
-			return nil, consumed, fmt.Errorf("%w: %v", errCommandSectionInvalid, err)
-		}
-		consumed = append(consumed, payload...)
-
-		command, err := parseRefCommand(payload)
-		if err != nil {
-			return nil, consumed, err
-		}
-		commands = append(commands, command)
-	}
-}
-
-// parseRefCommand parses one `<old> <new> <ref>` line.
-//
-// The first command may carry NUL-separated capabilities after the ref name,
-// which are ignored: this process does not use them, and Git reads them from the
-// stream it receives.
-func parseRefCommand(payload []byte) (refCommand, error) {
-	line := string(payload)
-	if index := strings.IndexByte(line, '\x00'); index >= 0 {
-		line = line[:index]
-	}
-	line = strings.TrimRight(line, "\n")
-
-	fields := strings.SplitN(line, " ", 3)
-	if len(fields) != 3 {
-		return refCommand{}, fmt.Errorf("%w: an update command is malformed", errCommandSectionInvalid)
-	}
-	command := refCommand{oldValue: fields[0], newValue: fields[1], ref: fields[2]}
-	if !validObjectID(command.oldValue) || !validObjectID(command.newValue) {
-		return refCommand{}, fmt.Errorf("%w: an update command names a malformed object", errCommandSectionInvalid)
-	}
-	return command, nil
-}
-
-// validateRefCommand checks what the client asks to change.
-//
-// Two rules are enforced here, and both are phase-1 policy stated in
-// docs/architecture/urls-and-identifiers.md section 7.4: a ref name must be a
-// valid ref, and it must live in a namespace this phase serves. Push options and
-// other capabilities are not consulted, because nothing in this phase acts on
-// them.
-func validateRefCommand(command refCommand) error {
-	if err := validateGitRefName(command.ref); err != nil {
-		return err
-	}
-	switch {
-	case strings.HasPrefix(command.ref, "refs/heads/"),
-		strings.HasPrefix(command.ref, "refs/tags/"):
-		return nil
-	default:
-		// The remaining `refs/` namespaces are reserved for the server, and a
-		// client that pushes into one would be writing state the server owns.
-		return fmt.Errorf("%w: %q is not a namespace this server accepts",
-			errCommandSectionInvalid, command.ref)
-	}
-}
-
-// validateGitRefName applies the Git ref rules to a full ref name.
-//
-// It cannot reuse repository.ValidateBranchName, which validates the short name
-// of a branch: a full ref name has a different shape and a different set of
-// reserved names, so it carries its own check.
-func validateGitRefName(ref string) error {
-	if ref == "" || len(ref) > 1024 {
-		return fmt.Errorf("%w: an update names an invalid ref", errCommandSectionInvalid)
-	}
-	if !strings.HasPrefix(ref, "refs/") {
-		return fmt.Errorf("%w: an update names a ref outside refs/", errCommandSectionInvalid)
-	}
-	if strings.HasPrefix(ref, "/") || strings.HasSuffix(ref, "/") || strings.Contains(ref, "//") {
-		return fmt.Errorf("%w: an update names an invalid ref", errCommandSectionInvalid)
-	}
-	if strings.Contains(ref, "..") || strings.Contains(ref, "@{") {
-		return fmt.Errorf("%w: an update names an invalid ref", errCommandSectionInvalid)
-	}
-	if strings.HasSuffix(ref, ".") || strings.HasSuffix(ref, ".lock") {
-		return fmt.Errorf("%w: an update names an invalid ref", errCommandSectionInvalid)
-	}
-	if ref == "@" {
-		return fmt.Errorf("%w: an update names an invalid ref", errCommandSectionInvalid)
-	}
-	for i := 0; i < len(ref); i++ {
-		c := ref[i]
-		switch {
-		case c < 0x20 || c == 0x7f:
-			return fmt.Errorf("%w: an update names a ref with a control character", errCommandSectionInvalid)
-		case c == ' ' || c == '~' || c == '^' || c == ':' || c == '?' ||
-			c == '*' || c == '[' || c == '\\':
-			return fmt.Errorf("%w: an update names an invalid ref", errCommandSectionInvalid)
-		}
-	}
-	for _, component := range strings.Split(ref, "/") {
-		if component == "" || strings.HasPrefix(component, ".") {
-			return fmt.Errorf("%w: an update names an invalid ref", errCommandSectionInvalid)
-		}
-	}
-	return nil
 }
 
 // requestContentTypeIsValidFor reports whether a POST carries the content type

@@ -1,0 +1,29 @@
+{{ define "content" }}
+<h1>{{ T "ssh_keys.heading" }}</h1>
+<form method="post" action="/settings/ssh">
+  <input type="hidden" name="csrf_token" value="{{ .CSRF }}">
+  <label>{{ T "ssh_keys.title" }} <input name="title" maxlength="100" required></label>
+  <label>{{ T "ssh_keys.public_key" }} <textarea name="key" rows="4" required spellcheck="false"></textarea></label>
+  <button type="submit" name="action" value="register">{{ T "ssh_keys.add" }}</button>
+</form>
+{{ if .Keys }}
+<ul>
+  {{ range .Keys }}
+  <li>
+    <strong>{{ .Title }}</strong> <code>{{ .Type }} {{ .Fingerprint }}</code>
+    <p>{{ T "ssh_keys.created" }} <time datetime="{{ .CreatedAt.UTC.Format "2006-01-02" }}">{{ .CreatedAt.UTC.Format "2006-01-02" }}</time></p>
+    {{ if .LastUsedAt }}<p>{{ T "ssh_keys.last_used" }} <time datetime="{{ .LastUsedAt.UTC.Format "2006-01-02" }}">{{ .LastUsedAt.UTC.Format "2006-01-02" }}</time></p>{{ end }}
+    {{ if .RevokedAt }}
+    <p>{{ T "ssh_keys.revoked" }} <time datetime="{{ .RevokedAt.UTC.Format "2006-01-02" }}">{{ .RevokedAt.UTC.Format "2006-01-02" }}</time></p>
+    {{ else }}
+    <form method="post" action="/settings/ssh">
+      <input type="hidden" name="csrf_token" value="{{ $.CSRF }}">
+      <input type="hidden" name="key_id" value="{{ .ID }}">
+      <button type="submit" name="action" value="revoke" aria-label="{{ T "ssh_keys.revoke_title" .Title }}">{{ T "ssh_keys.revoke" }}</button>
+    </form>
+    {{ end }}
+  </li>
+  {{ end }}
+</ul>
+{{ end }}
+{{ end }}

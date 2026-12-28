@@ -59,6 +59,9 @@ func TestDefaultsWithNoEnvironment(t *testing.T) {
 	if cfg.SSHListen != ":2222" {
 		t.Errorf("SSHListen = %q, want :2222", cfg.SSHListen)
 	}
+	if cfg.SSHHostKeyPath != "" {
+		t.Errorf("SSHHostKeyPath = %q, want empty", cfg.SSHHostKeyPath)
+	}
 	if cfg.ReadHeaderTimeout != 5*time.Second {
 		t.Errorf("ReadHeaderTimeout = %s, want 5s", cfg.ReadHeaderTimeout)
 	}
@@ -106,7 +109,7 @@ func TestSMTPHostRequiresFromAddress(t *testing.T) {
 func TestBlankVariableIsRejected(t *testing.T) {
 	names := []string{
 		EnvHost, EnvPort, EnvPublicURL, EnvDatabaseURL, EnvDataDir, EnvRepoRoot,
-		EnvTmpRoot, EnvLogLevel, EnvSSHListen, EnvReadHeaderTimeout, EnvShutdownTimeout,
+		EnvTmpRoot, EnvLogLevel, EnvSSHListen, EnvSSHHostKeyPath, EnvReadHeaderTimeout, EnvShutdownTimeout,
 		EnvDBMaxOpenConns, EnvDBMaxIdleConns, EnvDBConnMaxLifetime, EnvDBConnMaxIdleTime, EnvDBAcquireTimeout,
 	}
 	for _, name := range names {
@@ -331,6 +334,14 @@ func TestListenAddressShapes(t *testing.T) {
 				t.Fatalf("listen address %q: %v", test.value, err)
 			}
 		})
+	}
+}
+
+func TestSSHHostKeyPathLoadsFromEnvironment(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ssh_host_ed25519_key")
+	cfg := mustLoad(t, map[string]string{EnvSSHHostKeyPath: path, EnvSSHListen: "127.0.0.1:2222"})
+	if cfg.SSHHostKeyPath != path || cfg.SSHListen != "127.0.0.1:2222" {
+		t.Fatalf("SSH config = %q, %q", cfg.SSHHostKeyPath, cfg.SSHListen)
 	}
 }
 

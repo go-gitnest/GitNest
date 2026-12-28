@@ -934,7 +934,13 @@ first release.
 
 ### W2.16 SSH Git transport
 
-- **Status:** not started
+- **Status:** implemented. Users register SSH public keys (parsed type, SHA-256 fingerprint,
+  duplicate rejection, listing, audited revocation, last-used tracking) through the API and the
+  settings pages. The `gitnest ssh` entry point is key-only — no shell, PTY, or forwarding — and
+  dispatches only `git-upload-pack` and `git-receive-pack` for relative `owner/repo` paths
+  (traversal rejected), authorized through the same repository permission service as HTTPS and
+  executed by the bounded Git runner. The host key is operator-managed and required; SSH stays
+  off unless the operator runs the command with its configuration.
 - **Deliverable:** An SSH entry point with registered keys, fingerprints, and revocation, dispatching only
   `git-upload-pack` and `git-receive-pack`, routing a repository from the requested path, and host keys an
   operator manages.

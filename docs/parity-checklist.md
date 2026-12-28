@@ -64,8 +64,8 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 
 ### SSH and GPG keys (P1, P2)
 
-- [ ] SSH key registration with parsed type and SHA-256 fingerprint — P2
-- [ ] SSH key duplicate detection, listing, and revocation — P2
+- [x] SSH key registration with parsed type and SHA-256 fingerprint — P2
+- [x] SSH key duplicate detection, listing, and revocation — P2
 - [ ] GPG key registration for commit signature display — P1
 - [ ] Commit signature verification badges on commits and tags — P1
 - [ ] Signed-commit enforcement as a branch protection rule — P8
@@ -136,11 +136,11 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 
 ### Git over SSH (P2)
 
-- [ ] Key-only SSH entry point with no shell, no PTY, and no forwarding — P2
+- [x] Key-only SSH entry point with no shell, no PTY, and no forwarding — P2
 - [ ] Restricted dispatch to `git-upload-pack` and `git-receive-pack` only — P2
-- [ ] Repository routing from the requested SSH path with traversal rejection — P2
+- [x] Repository routing from the requested SSH path with traversal rejection — P2
 - [ ] Deploy keys (repository-scoped, read-only or read-write, one repository each) — P8
-- [ ] SSH host key management by the operator — P2
+- [x] SSH host key management by the operator — P2
 
 ### Repository browser (P1)
 

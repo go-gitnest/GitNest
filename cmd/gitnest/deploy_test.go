@@ -146,10 +146,17 @@ func TestTheEnvironmentExampleOnlyNamesKnownVariables(t *testing.T) {
 
 	seen := map[string]bool{}
 	scanner := bufio.NewScanner(strings.NewReader(string(example)))
+	assignment := regexp.MustCompile(`^GITNEST_[A-Z0-9_]+\s*=`)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
-		if strings.HasPrefix(line, "#") || line == "" {
+		if line == "" {
 			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			line = strings.TrimSpace(strings.TrimPrefix(line, "#"))
+			if !assignment.MatchString(line) {
+				continue
+			}
 		}
 		name, _, found := strings.Cut(line, "=")
 		if !found {

@@ -103,6 +103,23 @@ func commands() []command {
 			},
 		},
 		{
+			name:    "ssh",
+			summary: "serve Git over SSH",
+			run: func(ctx context.Context, args []string, _ stdio) error {
+				if len(args) > 0 {
+					return fmt.Errorf("ssh takes no arguments, got %q", args[0])
+				}
+				cfg, err := config.Load()
+				if err != nil {
+					return err
+				}
+				if err := configureLogging(cfg); err != nil {
+					return err
+				}
+				return app.RunSSH(ctx, cfg)
+			},
+		},
+		{
 			name:    "migrate",
 			summary: "apply pending database migrations, or report what would be applied",
 			run: func(ctx context.Context, args []string, streams stdio) error {

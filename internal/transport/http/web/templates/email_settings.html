@@ -1,5 +1,6 @@
 {{ define "content" }}
 <h1>{{ T "email_settings.heading" }}</h1>
+<p><a href="/settings/ssh">{{ T "ssh_keys.heading" }}</a></p>
 {{ if .Error }}<p role="alert">{{ .Error }}</p>{{ end }}
 <form method="post" action="/settings/notifications">
   <input type="hidden" name="csrf_token" value="{{ .CSRF }}">
