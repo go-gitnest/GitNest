@@ -35,7 +35,7 @@ const auditSchemaCheckSQL = `
 // caller needs, and leaving it out keeps the scan and the projection in step.
 
 const repositoryColumns = `id, COALESCE(owner_id::text, ''), COALESCE(organization_id::text, ''), COALESCE(upstream_id::text, ''), name, description, visibility,
-	COALESCE(default_branch, ''), storage_id, archived_at IS NOT NULL, created_at, updated_at`
+	COALESCE(default_branch, ''), storage_id, archived_at IS NOT NULL, is_template, created_at, updated_at`
 
 // PostgresStore persists repositories in PostgreSQL.
 type PostgresStore struct {
@@ -51,11 +51,11 @@ func NewPostgresStore(db *sql.DB) *PostgresStore {
 func (s *PostgresStore) Create(ctx context.Context, newRepository New, event audit.Event) (Repository, error) {
 	return s.change(ctx, event, "create the repository", func(tx *sql.Tx) (Repository, error) {
 		found, err := scanRepository(tx.QueryRowContext(ctx, `
-			INSERT INTO repositories (id, owner_id, organization_id, upstream_id, name, name_folded, description, visibility, storage_id)
-			VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9)
+			INSERT INTO repositories (id, owner_id, organization_id, upstream_id, name, name_folded, description, visibility, storage_id, default_branch, is_template)
+			VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, NULLIF($4, '')::uuid, $5, $6, $7, $8, $9, NULLIF($10, ''), $11)
 			RETURNING `+repositoryColumns,
 			newRepository.ID, newRepository.OwnerID, newRepository.OrganizationID, newRepository.UpstreamID, newRepository.Name, newRepository.NameFolded,
-			newRepository.Description, string(newRepository.Visibility), newRepository.StorageID,
+			newRepository.Description, string(newRepository.Visibility), newRepository.StorageID, newRepository.DefaultBranch, newRepository.IsTemplate,
 		))
 		if err != nil {
 			return Repository{}, mapRepositoryError(err, "create the repository")
@@ -206,6 +206,221 @@ func (s *PostgresStore) SetArchived(ctx context.Context, repoID string, archived
 		}
 		return found, nil
 	})
+}
+
+// SetTemplate changes the template flag and records the change.
+func (s *PostgresStore) SetTemplate(ctx context.Context, repoID string, isTemplate bool, event audit.Event) (Repository, error) {
+	return s.change(ctx, event, "change the repository template flag", func(tx *sql.Tx) (Repository, error) {
+		found, err := scanRepository(tx.QueryRowContext(ctx, `
+			UPDATE repositories SET is_template = $2, updated_at = NOW()
+			WHERE id = $1 RETURNING `+repositoryColumns, repoID, isTemplate))
+		if errors.Is(err, sql.ErrNoRows) {
+			return Repository{}, ErrNotFound
+		}
+		if err != nil {
+			return Repository{}, fmt.Errorf("change the repository template flag: %w", err)
+		}
+		return found, nil
+	})
+}
+
+func (s *PostgresStore) TransferNameTaken(ctx context.Context, ownerID, organizationID, nameFolded, excludeRepoID string) (bool, error) {
+	if err := s.requireSchema(ctx); err != nil {
+		return false, err
+	}
+	var found bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM repositories
+			WHERE id <> $4 AND name_folded = $3
+			  AND ((NULLIF($1, '')::uuid IS NOT NULL AND owner_id = NULLIF($1, '')::uuid AND organization_id IS NULL)
+			    OR (NULLIF($2, '')::uuid IS NOT NULL AND organization_id = NULLIF($2, '')::uuid))
+		)`, ownerID, organizationID, nameFolded, excludeRepoID).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("check the transfer name: %w", err)
+	}
+	return found, nil
+}
+
+func (s *PostgresStore) CreateTransfer(ctx context.Context, n NewRepositoryTransfer, event audit.Event) (RepositoryTransfer, error) {
+	if err := s.requireSchema(ctx); err != nil {
+		return RepositoryTransfer{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return RepositoryTransfer{}, fmt.Errorf("begin repository transfer: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var nameFolded, sourceOwner, sourceOrganization string
+	if err := tx.QueryRowContext(ctx, `SELECT name_folded, COALESCE(owner_id::text,''), COALESCE(organization_id::text,'') FROM repositories WHERE id=$1 FOR UPDATE`, n.RepositoryID).Scan(&nameFolded, &sourceOwner, &sourceOrganization); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return RepositoryTransfer{}, ErrNotFound
+		}
+		return RepositoryTransfer{}, fmt.Errorf("lock repository for transfer: %w", err)
+	}
+	if sourceOwner != n.SourceOwnerID || sourceOrganization != n.SourceOrganizationID {
+		return RepositoryTransfer{}, ErrTransferNotPending
+	}
+	var taken bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM repositories
+			WHERE id <> $4 AND name_folded = $3
+			  AND ((NULLIF($1, '')::uuid IS NOT NULL AND owner_id = NULLIF($1, '')::uuid AND organization_id IS NULL)
+			    OR (NULLIF($2, '')::uuid IS NOT NULL AND organization_id = NULLIF($2, '')::uuid))
+		)`, n.TargetOwnerID, n.TargetOrganizationID, nameFolded, n.RepositoryID).Scan(&taken); err != nil {
+		return RepositoryTransfer{}, fmt.Errorf("check transfer name: %w", err)
+	}
+	if taken {
+		return RepositoryTransfer{}, ErrNameTaken
+	}
+	transfer, err := scanTransfer(tx.QueryRowContext(ctx, `
+		INSERT INTO repository_transfers
+		(id, repository_id, source_owner_id, source_organization_id, target_owner_id, target_organization_id, initiated_by)
+		VALUES ($1,$2,NULLIF($3,'')::uuid,NULLIF($4,'')::uuid,NULLIF($5,'')::uuid,NULLIF($6,'')::uuid,$7)
+		RETURNING id, repository_id, COALESCE(source_owner_id::text,''), COALESCE(source_organization_id::text,''),
+		COALESCE(target_owner_id::text,''), COALESCE(target_organization_id::text,''), initiated_by, status, created_at, updated_at`,
+		n.ID, n.RepositoryID, n.SourceOwnerID, n.SourceOrganizationID, n.TargetOwnerID, n.TargetOrganizationID, n.InitiatedBy))
+	if err != nil {
+		if strings.Contains(err.Error(), "repository_transfers_pending_repository_key") {
+			return RepositoryTransfer{}, ErrTransferNotPending
+		}
+		return RepositoryTransfer{}, fmt.Errorf("create repository transfer: %w", err)
+	}
+	if err := audit.Record(ctx, tx, event); err != nil {
+		return RepositoryTransfer{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return RepositoryTransfer{}, fmt.Errorf("commit repository transfer: %w", err)
+	}
+	return transfer, nil
+}
+
+func (s *PostgresStore) FindTransfer(ctx context.Context, id string) (RepositoryTransfer, error) {
+	if err := s.requireSchema(ctx); err != nil {
+		return RepositoryTransfer{}, err
+	}
+	transfer, err := scanTransfer(s.db.QueryRowContext(ctx, `
+		SELECT id, repository_id, COALESCE(source_owner_id::text,''), COALESCE(source_organization_id::text,''),
+		COALESCE(target_owner_id::text,''), COALESCE(target_organization_id::text,''), initiated_by, status, created_at, updated_at
+		FROM repository_transfers WHERE id=$1`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return RepositoryTransfer{}, ErrTransferNotFound
+	}
+	if err != nil {
+		return RepositoryTransfer{}, fmt.Errorf("find repository transfer: %w", err)
+	}
+	return transfer, nil
+}
+
+func (s *PostgresStore) AcceptTransfer(ctx context.Context, id string, event audit.Event) (Repository, error) {
+	if err := s.requireSchema(ctx); err != nil {
+		return Repository{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Repository{}, fmt.Errorf("begin transfer acceptance: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	transfer, err := scanTransfer(tx.QueryRowContext(ctx, `
+		SELECT id, repository_id, COALESCE(source_owner_id::text,''), COALESCE(source_organization_id::text,''),
+		COALESCE(target_owner_id::text,''), COALESCE(target_organization_id::text,''), initiated_by, status, created_at, updated_at
+		FROM repository_transfers WHERE id=$1 FOR UPDATE`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Repository{}, ErrTransferNotFound
+	}
+	if err != nil {
+		return Repository{}, fmt.Errorf("lock repository transfer: %w", err)
+	}
+	if transfer.Status != TransferPending {
+		return Repository{}, ErrTransferNotPending
+	}
+	var nameFolded string
+	if err := tx.QueryRowContext(ctx, `SELECT name_folded FROM repositories WHERE id=$1 FOR UPDATE`, transfer.RepositoryID).Scan(&nameFolded); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Repository{}, ErrNotFound
+		}
+		return Repository{}, fmt.Errorf("lock repository for transfer acceptance: %w", err)
+	}
+	var taken bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM repositories
+			WHERE id <> $4 AND name_folded = $3
+			  AND ((NULLIF($1, '')::uuid IS NOT NULL AND owner_id = NULLIF($1, '')::uuid AND organization_id IS NULL)
+			    OR (NULLIF($2, '')::uuid IS NOT NULL AND organization_id = NULLIF($2, '')::uuid))
+		)`, transfer.TargetOwnerID, transfer.TargetOrganizationID, nameFolded, transfer.RepositoryID).Scan(&taken); err != nil {
+		return Repository{}, fmt.Errorf("check transfer acceptance name: %w", err)
+	}
+	if taken {
+		return Repository{}, ErrNameTaken
+	}
+	found, err := scanRepository(tx.QueryRowContext(ctx, `
+		UPDATE repositories
+		SET owner_id = COALESCE(NULLIF($2,'')::uuid, owner_id),
+			organization_id = NULLIF($3,'')::uuid, updated_at = NOW()
+		WHERE id=$1 RETURNING `+repositoryColumns, transfer.RepositoryID, transfer.TargetOwnerID, transfer.TargetOrganizationID))
+	if err != nil {
+		if isNameCollision(err) {
+			return Repository{}, ErrNameTaken
+		}
+		return Repository{}, fmt.Errorf("accept repository transfer: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE repository_transfers SET status='accepted', updated_at=NOW() WHERE id=$1`, id); err != nil {
+		return Repository{}, fmt.Errorf("record accepted repository transfer: %w", err)
+	}
+	if err := audit.Record(ctx, tx, event); err != nil {
+		return Repository{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Repository{}, fmt.Errorf("commit transfer acceptance: %w", err)
+	}
+	return found, nil
+}
+
+func (s *PostgresStore) DeclineTransfer(ctx context.Context, id string, event audit.Event) error {
+	return s.finishTransfer(ctx, id, TransferDeclined, event)
+}
+
+func (s *PostgresStore) CancelTransfer(ctx context.Context, id string, event audit.Event) error {
+	return s.finishTransfer(ctx, id, TransferCanceled, event)
+}
+
+func (s *PostgresStore) finishTransfer(ctx context.Context, id, status string, event audit.Event) error {
+	if err := s.requireSchema(ctx); err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin repository transfer response: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.ExecContext(ctx, `UPDATE repository_transfers SET status=$2, updated_at=NOW() WHERE id=$1 AND status='pending'`, id, status)
+	if err != nil {
+		return fmt.Errorf("update repository transfer: %w", err)
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrTransferNotPending
+	}
+	if err := audit.Record(ctx, tx, event); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit repository transfer response: %w", err)
+	}
+	return nil
+}
+
+func scanTransfer(row interface{ Scan(...any) error }) (RepositoryTransfer, error) {
+	var transfer RepositoryTransfer
+	err := row.Scan(&transfer.ID, &transfer.RepositoryID, &transfer.SourceOwnerID, &transfer.SourceOrganizationID,
+		&transfer.TargetOwnerID, &transfer.TargetOrganizationID, &transfer.InitiatedBy, &transfer.Status,
+		&transfer.CreatedAt, &transfer.UpdatedAt)
+	return transfer, err
 }
 
 // ListVisible returns the repositories the viewer may read, filtered before the
@@ -481,7 +696,7 @@ func scanRepository(row interface{ Scan(...any) error }) (Repository, error) {
 	)
 	if err := row.Scan(
 		&found.ID, &found.OwnerID, &found.OrganizationID, &found.UpstreamID, &found.Name, &found.Description, &visibility,
-		&found.DefaultBranch, &found.StorageID, &found.Archived, &found.CreatedAt, &found.UpdatedAt,
+		&found.DefaultBranch, &found.StorageID, &found.Archived, &found.IsTemplate, &found.CreatedAt, &found.UpdatedAt,
 	); err != nil {
 		return Repository{}, err
 	}
@@ -522,10 +737,13 @@ func parseRole(role string) (Level, error) {
 // mapRepositoryError turns the name-collision constraint into the sentinel a
 // caller acts on, and leaves every other failure wrapped.
 func mapRepositoryError(err error, action string) error {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
-		strings.Contains(pgErr.ConstraintName, "name_folded") {
+	if isNameCollision(err) {
 		return ErrNameTaken
 	}
 	return fmt.Errorf("%s: %w", action, err)
+}
+
+func isNameCollision(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505" && strings.Contains(pgErr.ConstraintName, "name_folded")
 }

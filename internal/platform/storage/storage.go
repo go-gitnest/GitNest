@@ -25,6 +25,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -151,6 +152,85 @@ func (l *Layout) EnsureRepository(storageID string) (string, error) {
 		return "", fmt.Errorf("create the repository directory: %w", err)
 	}
 	return path, nil
+}
+
+// CopyRepository copies a bare repository's Git directory to a new storage ID.
+// The destination is derived by this layout, so a client cannot choose a
+// filesystem path. A template copy is intentionally a byte-for-byte copy of
+// Git's bare state. Repository metadata such as issues and labels lives in
+// PostgreSQL and is not part of this operation.
+func (l *Layout) CopyRepository(ctx context.Context, sourceStorageID, targetStorageID string) error {
+	source, err := l.RepositoryPath(sourceStorageID)
+	if err != nil {
+		return err
+	}
+	target, err := l.RepositoryPath(targetStorageID)
+	if err != nil {
+		return err
+	}
+	if source == target {
+		return errors.New("a repository template cannot copy onto itself")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if info, statErr := os.Stat(source); statErr != nil {
+		return fmt.Errorf("read repository template: %w", statErr)
+	} else if !info.IsDir() {
+		return ErrNotRepository
+	}
+	if err := os.RemoveAll(target); err != nil {
+		return fmt.Errorf("prepare repository template destination: %w", err)
+	}
+	if err := copyDirectory(ctx, source, target); err != nil {
+		_ = os.RemoveAll(target)
+		return fmt.Errorf("copy repository template: %w", err)
+	}
+	return nil
+}
+
+func copyDirectory(ctx context.Context, source, target string) error {
+	return filepath.WalkDir(source, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		destination := target
+		if relative != "." {
+			destination = filepath.Join(target, relative)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return os.MkdirAll(destination, info.Mode().Perm())
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			link, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(filepath.Dir(destination), 0o750); err != nil {
+				return err
+			}
+			return os.Symlink(link, destination)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(destination), 0o750); err != nil {
+			return err
+		}
+		return os.WriteFile(destination, data, info.Mode().Perm())
+	})
 }
 
 // RepositoryExists reports whether the directory for a storage identifier is

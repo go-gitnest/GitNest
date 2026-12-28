@@ -34,6 +34,19 @@ type RepositoryService interface {
 	Collaborators(ctx context.Context, actor repository.Principal, repoID string) ([]repository.Collaborator, error)
 }
 
+// RepositoryTransferService is the optional W2.12 mutation surface. Keeping it
+// separate preserves the lightweight repository fakes used by earlier routes.
+type RepositoryTransferService interface {
+	InitiateTransfer(context.Context, repository.TransferInput) (repository.RepositoryTransfer, error)
+	AcceptTransfer(context.Context, repository.TransferActionInput) (repository.Repository, error)
+	DeclineTransfer(context.Context, repository.TransferActionInput) error
+	CancelTransfer(context.Context, repository.TransferActionInput) error
+}
+
+type RepositoryTransferReadService interface {
+	ViewTransfer(context.Context, repository.Principal, string) (repository.RepositoryTransfer, error)
+}
+
 // ContentReader reads repository content. It is satisfied by
 // *gittransport.Reader.
 type ContentReader interface {
@@ -70,6 +83,7 @@ type repositoryResponse struct {
 	// response explain what the caller may do rather than leaving it to be
 	// inferred from a status code.
 	Permission string `json:"permission"`
+	IsTemplate bool   `json:"is_template"`
 }
 
 func newRepositoryResponse(row repository.Repository, owner string, level repository.Level) repositoryResponse {
@@ -82,6 +96,7 @@ func newRepositoryResponse(row repository.Repository, owner string, level reposi
 		Visibility:    string(row.Visibility),
 		DefaultBranch: row.DefaultBranch,
 		Permission:    level.String(),
+		IsTemplate:    row.IsTemplate,
 	}
 }
 
@@ -173,11 +188,19 @@ func repositoryRoutes(mux *http.ServeMux, accounts AccountService, owners Reposi
 		}
 
 		var body struct {
-			Name        string `json:"name"`
-			Description string `json:"description"`
-			Visibility  string `json:"visibility"`
+			Name          string `json:"name"`
+			Description   string `json:"description"`
+			Visibility    string `json:"visibility"`
+			TemplateOwner string `json:"template_owner"`
+			TemplateRepo  string `json:"template_repo"`
+			Template      string `json:"template"`
 		}
 		if !decodeJSON(w, r, &body) {
+			return
+		}
+		templateID, err := resolveTemplateID(r, owners, repositories, repository.User(user.ID, user.IsAdmin), body.TemplateOwner, body.TemplateRepo, body.Template)
+		if err != nil {
+			writeDomainError(w, err)
 			return
 		}
 
@@ -186,17 +209,74 @@ func repositoryRoutes(mux *http.ServeMux, accounts AccountService, owners Reposi
 			// explicit request struct with an allowlist of settable fields is
 			// what stops a client creating a repository in someone else's
 			// namespace (docs/security/threat-model.md T-E4).
-			Actor:       repository.User(user.ID, user.IsAdmin),
-			OwnerID:     user.ID,
-			Name:        body.Name,
-			Description: body.Description,
-			Visibility:  repository.Visibility(body.Visibility),
+			Actor:                repository.User(user.ID, user.IsAdmin),
+			OwnerID:              user.ID,
+			Name:                 body.Name,
+			Description:          body.Description,
+			Visibility:           repository.Visibility(body.Visibility),
+			TemplateRepositoryID: templateID,
 		})
 		if err != nil {
 			writeRepositoryValidation(w, err)
 			return
 		}
 		writeAPIJSON(w, http.StatusCreated, false, newRepositoryResponse(created, user.Username, repository.LevelOwner))
+	})
+
+	// GitHub-compatible template generation route. The source repository is
+	// resolved through the same read decision as every repository surface, while
+	// creation and template eligibility remain service-owned checks.
+	mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/generate", func(w http.ResponseWriter, r *http.Request) {
+		user, digest, ok := requireSession(w, r, accounts)
+		if !ok || !requireCSRF(w, r, digest) {
+			return
+		}
+		templateRepo, _, _, ok := resolveRepository(w, r, accounts, owners, repositories, repository.LevelRead)
+		if !ok {
+			return
+		}
+		var body struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Visibility  string `json:"visibility"`
+			Owner       string `json:"owner"`
+			Private     *bool  `json:"private"`
+		}
+		if !decodeJSON(w, r, &body) {
+			return
+		}
+		visibility := body.Visibility
+		if body.Private != nil {
+			visibility = string(repository.VisibilityPublic)
+			if *body.Private {
+				visibility = string(repository.VisibilityPrivate)
+			}
+		}
+		targetOwnerID, targetOrganizationID := user.ID, ""
+		targetLogin := user.Username
+		if strings.TrimSpace(body.Owner) != "" {
+			target, err := owners.OwnerByUsername(r.Context(), strings.TrimSpace(body.Owner))
+			if err != nil {
+				writeAPINotFound(w)
+				return
+			}
+			targetLogin = target.Username
+			if target.IsOrganization {
+				targetOwnerID, targetOrganizationID = user.ID, target.ID
+			} else {
+				targetOwnerID, targetOrganizationID = target.ID, ""
+			}
+		}
+		created, err := repositories.Create(r.Context(), repository.CreateInput{
+			Actor: repository.User(user.ID, user.IsAdmin), OwnerID: targetOwnerID,
+			OrganizationID: targetOrganizationID, Name: body.Name, Description: body.Description,
+			Visibility: repository.Visibility(visibility), TemplateRepositoryID: templateRepo.ID,
+		})
+		if err != nil {
+			writeRepositoryValidation(w, err)
+			return
+		}
+		writeAPIJSON(w, http.StatusCreated, false, newRepositoryResponse(created, targetLogin, repository.LevelOwner))
 	})
 
 	mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}", func(w http.ResponseWriter, r *http.Request) {
@@ -367,6 +447,58 @@ func resolveRepository(
 		return repository.Repository{}, identity.User{}, repository.LevelNone, false
 	}
 	return row, owner, level, true
+}
+
+// resolveTemplateID turns the optional owner/repository template selector into
+// an internal repository ID. The service still re-checks readability and the
+// template flag, so this lookup is only address resolution, not authorization.
+func resolveTemplateID(r *http.Request, owners RepositoryOwnerLookup, repositories any, actor repository.Principal, templateOwner, templateRepo, template string) (string, error) {
+	templateOwner = strings.TrimSpace(templateOwner)
+	templateRepo = strings.TrimSpace(templateRepo)
+	if template != "" {
+		parts := strings.Split(strings.TrimSpace(template), "/")
+		if len(parts) != 2 || templateOwner != "" || templateRepo != "" {
+			return "", repository.ErrNotFound
+		}
+		templateOwner, templateRepo = strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+	}
+	if templateOwner == "" && templateRepo == "" {
+		return "", nil
+	}
+	if templateOwner == "" || templateRepo == "" {
+		return "", repository.ErrNotFound
+	}
+	if err := repository.ValidateName(templateRepo); err != nil {
+		return "", repository.ErrNotFound
+	}
+	owner, err := owners.OwnerByUsername(r.Context(), templateOwner)
+	if err != nil {
+		return "", repository.ErrNotFound
+	}
+	if owner.IsOrganization {
+		resolver, ok := repositories.(interface {
+			ResolveOrganization(context.Context, repository.Principal, string, string) (repository.Repository, repository.Level, error)
+		})
+		if !ok {
+			return "", repository.ErrNotFound
+		}
+		row, _, err := resolver.ResolveOrganization(r.Context(), actor, owner.ID, templateRepo)
+		if err != nil {
+			return "", repository.ErrNotFound
+		}
+		return row.ID, nil
+	}
+	resolver, ok := repositories.(interface {
+		Resolve(context.Context, repository.Principal, string, string) (repository.Repository, repository.Level, error)
+	})
+	if !ok {
+		return "", repository.ErrNotFound
+	}
+	row, _, err := resolver.Resolve(r.Context(), actor, owner.ID, templateRepo)
+	if err != nil {
+		return "", repository.ErrNotFound
+	}
+	return row.ID, nil
 }
 
 // revisionFor resolves the revision a request asks for.

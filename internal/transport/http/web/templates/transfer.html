@@ -1,0 +1,15 @@
+{{ define "content" }}
+<article>
+  <h1>{{ T "app.transfer.title" }}</h1>
+  {{ if .Error }}<p role="alert">{{ .Error }}</p>{{ end }}
+  <p>{{ T "app.transfer.pending" }}</p>
+  <p>{{ .ID }}</p>
+  {{ if eq .Status "pending" }}
+  <form method="post" action="/transfers/{{ .ID }}">
+    <input type="hidden" name="csrf_token" value="{{ .CSRF }}">
+    <button type="submit" name="action" value="accept">{{ T "app.transfer.accept" }}</button>
+    <button type="submit" name="action" value="decline">{{ T "app.transfer.decline" }}</button>
+  </form>
+  {{ end }}
+</article>
+{{ end }}

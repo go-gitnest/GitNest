@@ -53,6 +53,11 @@ const (
 	ActionRepoCollaboratorRoleChanged = "repo.collaborator_role_changed"
 	// ActionRepoCollaboratorRemoved is a direct grant being revoked.
 	ActionRepoCollaboratorRemoved = "repo.collaborator_removed"
+	ActionRepoTransferred         = "repo.transferred"
+	ActionRepoTransferRequested   = "repo.transfer_requested"
+	ActionRepoTransferRejected    = "repo.transfer_rejected"
+	ActionRepoTemplateEnabled     = "repo.template_enabled"
+	ActionRepoTemplateDisabled    = "repo.template_disabled"
 
 	// The issue lifecycle, from the phase-2 block of the catalogue:
 	//

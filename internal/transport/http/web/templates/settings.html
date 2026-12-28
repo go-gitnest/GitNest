@@ -1,0 +1,39 @@
+{{ define "content" }}
+<article>
+  <h1>{{ T "app.settings.title" .FullName }}</h1>
+  {{ if .Error }}<p role="alert">{{ .Error }}</p>{{ end }}
+  <form method="post" action="/{{ .OwnerName }}/{{ .RepoName }}/settings">
+    <input type="hidden" name="csrf_token" value="{{ .CSRF }}">
+    <input type="hidden" name="action" value="save">
+    <label>{{ T "app.settings.visibility" }}
+      <select name="visibility">
+        <option value="private"{{ if eq .Visibility "private" }} selected{{ end }}>{{ T "repo.visibility.private" }}</option>
+        <option value="public"{{ if eq .Visibility "public" }} selected{{ end }}>{{ T "repo.visibility.public" }}</option>
+      </select>
+    </label>
+    <label>{{ T "app.settings.default_branch" }} <input name="default_branch" value="{{ .DefaultBranch }}"></label>
+    <label><input type="checkbox" name="archived"{{ if .Archived }} checked{{ end }}> {{ T "app.settings.archive" }}</label>
+    <label><input type="checkbox" name="is_template"{{ if .IsTemplate }} checked{{ end }}> {{ T "app.settings.template" }}</label>
+    <label>{{ T "app.settings.confirmation" }} <input name="confirmation"></label>
+    <button type="submit">{{ T "app.settings.save" }}</button>
+  </form>
+  <section>
+    <h2>{{ T "app.settings.transfer" }}</h2>
+    {{ if .TransferID }}<p>{{ T "app.transfer.pending" }}</p>
+    <form method="post" action="/{{ .OwnerName }}/{{ .RepoName }}/settings">
+      <input type="hidden" name="csrf_token" value="{{ .CSRF }}">
+      <input type="hidden" name="action" value="cancel-transfer">
+      <input type="hidden" name="transfer_id" value="{{ .TransferID }}">
+      <button type="submit">{{ T "app.transfer.cancel" }}</button>
+    </form>
+    {{ else }}
+    <form method="post" action="/{{ .OwnerName }}/{{ .RepoName }}/settings">
+      <input type="hidden" name="csrf_token" value="{{ .CSRF }}">
+      <input type="hidden" name="action" value="transfer">
+      <label>{{ T "app.settings.transfer_target" }} <input name="target" required></label>
+      <button type="submit">{{ T "app.settings.transfer_submit" }}</button>
+    </form>
+    {{ end }}
+  </section>
+</article>
+{{ end }}

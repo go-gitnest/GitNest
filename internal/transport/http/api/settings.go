@@ -42,6 +42,7 @@ func settingsRoutes(mux *http.ServeMux, accounts AccountService, owners Reposito
 			Visibility    *string `json:"visibility"`
 			DefaultBranch *string `json:"default_branch"`
 			Archived      *bool   `json:"archived"`
+			IsTemplate    *bool   `json:"is_template"`
 			Confirmation  string  `json:"confirmation"`
 		}
 		if !decodeJSON(w, r, &body) {
@@ -53,6 +54,7 @@ func settingsRoutes(mux *http.ServeMux, accounts AccountService, owners Reposito
 			RepoID:        row.ID,
 			DefaultBranch: body.DefaultBranch,
 			Archived:      body.Archived,
+			IsTemplate:    body.IsTemplate,
 			Confirmation:  body.Confirmation,
 			Request:       requestContextFor(r),
 		}

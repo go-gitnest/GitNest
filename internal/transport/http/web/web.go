@@ -63,6 +63,15 @@ type RepositoryService interface {
 	Resolve(ctx context.Context, viewer repository.Principal, ownerID, name string) (repository.Repository, repository.Level, error)
 }
 
+type RepositoryOperationsService interface {
+	UpdateSettings(context.Context, repository.UpdateSettingsInput) (repository.Repository, error)
+	InitiateTransfer(context.Context, repository.TransferInput) (repository.RepositoryTransfer, error)
+	ViewTransfer(context.Context, repository.Principal, string) (repository.RepositoryTransfer, error)
+	AcceptTransfer(context.Context, repository.TransferActionInput) (repository.Repository, error)
+	DeclineTransfer(context.Context, repository.TransferActionInput) error
+	CancelTransfer(context.Context, repository.TransferActionInput) error
+}
+
 // ContentReader reads repository content. It is satisfied by
 // *gittransport.Reader.
 type ContentReader interface {
@@ -205,7 +214,7 @@ func NewHandler(repositories RepositoryService, content ContentReader, owners Ow
 }
 
 // renderablePages are the templates that define a `content` block.
-var renderablePages = []string{"overview.html", "tree.html", "file.html", "commits.html", "issues.html", "issue.html", "issue_new.html", "labels.html", "milestones.html", "organization.html", "organization_new.html", "error.html"}
+var renderablePages = []string{"overview.html", "tree.html", "file.html", "commits.html", "issues.html", "issue.html", "issue_new.html", "labels.html", "milestones.html", "organization.html", "organization_new.html", "settings.html", "transfer.html", "error.html"}
 
 // prefixEach prefixes each template name with its directory.
 func prefixEach(names []string) []string {
@@ -280,6 +289,12 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		if h.csrf != nil {
 			mux.HandleFunc("POST /organizations/new", h.organizationCreate)
 		}
+	}
+	if _, ok := h.repositories.(RepositoryOperationsService); ok && h.csrf != nil {
+		mux.HandleFunc("GET /{owner}/{repo}/settings", h.repositorySettings)
+		mux.HandleFunc("POST /{owner}/{repo}/settings", h.repositorySettingsPost)
+		mux.HandleFunc("GET /transfers/{transfer}", h.transferPage)
+		mux.HandleFunc("POST /transfers/{transfer}", h.transferPost)
 	}
 
 	// The mutations are registered whenever both a service and a token issuer exist, because a
@@ -377,6 +392,10 @@ type resolved struct {
 
 // FullName is the `owner/name` form.
 func (r *resolved) FullName() string { return r.owner.Username + "/" + r.row.Name }
+
+// OwnerName and RepoName expose the canonical path segments to templates.
+func (r *resolved) OwnerName() string { return r.owner.Username }
+func (r *resolved) RepoName() string  { return r.row.Name }
 
 // Revision is the revision the page shows, for a template to name.
 //

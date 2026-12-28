@@ -86,8 +86,6 @@ func (a *App) Run(ctx context.Context) error {
 	// The scratch area is cleared before anything serves, so data left by a
 	// process that died mid-operation cannot outlive the restart.
 	organizationService := organizations.NewService(organizations.NewPostgresStore(db.DB))
-	repositories := repository.NewService(repository.NewPostgresStore(db.DB)).WithOrganizationAccess(organizationService)
-	owners := ownerLookup{accounts: accounts, orgs: organizationService}
 	layout, err := storage.NewLayout(a.config.RepoRoot, a.config.TmpRoot)
 	if err != nil {
 		return err
@@ -98,6 +96,10 @@ func (a *App) Run(ctx context.Context) error {
 	if err := layout.CleanupTemp(); err != nil {
 		return err
 	}
+	repositories := repository.NewService(repository.NewPostgresStore(db.DB)).
+		WithOrganizationAccess(organizationService).
+		WithTemplateStorage(layout)
+	owners := ownerLookup{accounts: accounts, orgs: organizationService}
 	// The LFS staging sweep is the other half of the same rule: T-C5 requires that
 	// temporary data be removed "on success, failure, cancellation, and process
 	// restart". Each upload removes its own staging file, so this is for the run
@@ -126,6 +128,7 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	api.RegisterRepositories(mux, accounts, owners, repositories, content)
 	api.RegisterSettings(mux, accounts, owners, repositories)
+	api.RegisterTransfers(mux, accounts, owners, repositories)
 	api.RegisterOrganizations(mux, accounts, owners, organizationService, repositories)
 	// The issue surface. It is built on the issue service, which answers its own access
 	// questions through the same repository service the other transports call — so a page,
