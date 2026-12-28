@@ -876,7 +876,13 @@ first release.
 
 ### W2.13 Notification inbox, threads, and subscriptions
 
-- **Status:** not started
+- **Status:** implemented. Issue-thread notifications fan out durably (one row per event per user,
+  idempotent on the event key) to authors, participants, mentioned users, and subscribers, minus the
+  actor, with read access rechecked at delivery so private repositories never notify users who
+  cannot see them. Per-thread subscriptions support participating, all activity, and ignore, plus
+  mute; the inbox groups by thread with unread filtering and mark read / mark all read, and read
+  state is stored in PostgreSQL so it survives restarts. The `assigned` and `review-requested`
+  reasons exist in the reason set but have no producer until W2.5b and phase 3 respectively.
 - **Deliverable:** The notification inbox grouped by thread; per-thread subscriptions; mute; read state;
   and a durable fan-out that respects private repository visibility.
 - **Depends on:** W2.6, W2.15

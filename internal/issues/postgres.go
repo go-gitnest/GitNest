@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/go-gitnest/GitNest/internal/notifications"
 	"github.com/go-gitnest/GitNest/internal/references"
 )
 
@@ -72,12 +73,30 @@ const issueFrom = `issues
 
 // PostgresStore is the database-backed store.
 type PostgresStore struct {
-	db *sql.DB
+	db            *sql.DB
+	notifications *notifications.Service
 }
 
 // NewPostgresStore returns a store over a database handle.
 func NewPostgresStore(db *sql.DB) *PostgresStore {
 	return &PostgresStore{db: db}
+}
+
+// WithNotifications enables inbox delivery in the issue write transaction.
+func (s *PostgresStore) WithNotifications(service *notifications.Service) *PostgresStore {
+	s.notifications = service
+	return s
+}
+
+func (s *PostgresStore) recordEvent(ctx context.Context, tx *sql.Tx, event audit.Event, issueID, origin string, mentions []string) error {
+	id, err := audit.RecordWithID(ctx, tx, event)
+	if err != nil || s.notifications == nil {
+		return err
+	}
+	return s.notifications.FanOut(ctx, tx, notifications.Event{
+		ID: id, IssueID: issueID, ActorID: event.ActorID, Action: event.Action,
+		MentionIDs: mentions, OriginRepositoryID: origin,
+	})
 }
 
 // Create allocates a number and stores the issue.
@@ -123,7 +142,7 @@ func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (Issue, e
 		}
 		// These events share the transaction timestamp. Allocate the opening
 		// event's UUIDv7 before its links so it sorts first on the timeline.
-		if err := audit.Record(ctx, tx, input.Event); err != nil {
+		if err := s.recordEvent(ctx, tx, input.Event, created.ID, "", input.Links.MentionIDs); err != nil {
 			return err
 		}
 		if len(input.Links.References)+len(input.Links.MentionIDs) > 0 {
@@ -251,16 +270,27 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (Issue, error
 		if err != nil {
 			return fmt.Errorf("read the edited issue: %w", err)
 		}
-		if input.Links != nil {
-			return references.RecordTx(ctx, tx, references.RecordInput{
-				SourceIssueID: updated.ID, Written: updated.UpdatedAt,
-				References: input.Links.References, MentionIDs: input.Links.MentionIDs,
-			})
+		if input.Links == nil {
+			return nil
 		}
-		// No record is written, because the catalogue defines no action for an edit of an
-		// issue's text. `change` skips the write when the action is empty, so the absence is
-		// explicit at both ends rather than implied by a missing call.
-		return nil
+		links := references.RecordInput{
+			SourceIssueID: updated.ID, Written: updated.UpdatedAt,
+			References: input.Links.References, MentionIDs: input.Links.MentionIDs,
+		}
+		var added []string
+		if s.notifications != nil {
+			added, err = references.AddedMentionsTx(ctx, tx, links)
+			if err != nil {
+				return err
+			}
+		}
+		if err := references.RecordTx(ctx, tx, links); err != nil || len(added) == 0 {
+			return err
+		}
+		return s.notifications.FanOut(ctx, tx, notifications.Event{
+			ID: updated.ID, IssueID: updated.ID, ActorID: input.ActorID,
+			Action: notifications.IssueMentioned, Version: updated.Version, MentionIDs: added,
+		})
 	})
 	if err != nil {
 		return Issue{}, err
@@ -321,7 +351,7 @@ func (s *PostgresStore) SetState(ctx context.Context, input StoreSetState) (Issu
 		if err != nil {
 			return fmt.Errorf("read the updated issue: %w", err)
 		}
-		return audit.Record(ctx, tx, input.Event)
+		return s.recordEvent(ctx, tx, input.Event, updated.ID, "", nil)
 	})
 	if err != nil {
 		return Issue{}, err
@@ -418,7 +448,7 @@ func (s *PostgresStore) Transfer(ctx context.Context, input StoreTransfer) (Tran
 			return err
 		}
 		input.Event.Detail["to_number"] = number
-		return audit.Record(ctx, tx, input.Event)
+		return s.recordEvent(ctx, tx, input.Event, moved.Issue.ID, input.SourceRepositoryID, nil)
 	})
 	if err != nil {
 		return Transfer{}, err

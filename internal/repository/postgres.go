@@ -39,12 +39,20 @@ const repositoryColumns = `id, COALESCE(owner_id::text, ''), COALESCE(organizati
 
 // PostgresStore persists repositories in PostgreSQL.
 type PostgresStore struct {
-	db *sql.DB
+	db     *sql.DB
+	access interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	}
 }
 
 // NewPostgresStore returns a store backed by an open pool.
 func NewPostgresStore(db *sql.DB) *PostgresStore {
-	return &PostgresStore{db: db}
+	return &PostgresStore{db: db, access: db}
+}
+
+// WithAccessTransaction binds the reads used by Service.Require to tx.
+func (s *PostgresStore) WithAccessTransaction(tx *sql.Tx) *PostgresStore {
+	return &PostgresStore{db: s.db, access: tx}
 }
 
 // Create inserts a repository and its creation record in one transaction.
@@ -69,7 +77,7 @@ func (s *PostgresStore) FindByID(ctx context.Context, id string) (Repository, er
 	if err := s.requireSchema(ctx); err != nil {
 		return Repository{}, err
 	}
-	found, err := scanRepository(s.db.QueryRowContext(ctx,
+	found, err := scanRepository(s.access.QueryRowContext(ctx,
 		"SELECT "+repositoryColumns+" FROM repositories WHERE id = $1", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Repository{}, ErrNotFound
@@ -120,7 +128,7 @@ func (s *PostgresStore) RoleFor(ctx context.Context, repoID, userID string) (Lev
 		return LevelNone, false, err
 	}
 	var role string
-	err := s.db.QueryRowContext(ctx,
+	err := s.access.QueryRowContext(ctx,
 		"SELECT role FROM repository_collaborators WHERE repository_id = $1 AND user_id = $2",
 		repoID, userID).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -713,7 +721,7 @@ func (s *PostgresStore) change(ctx context.Context, event audit.Event, action st
 // driver error naming a missing relation.
 func (s *PostgresStore) requireSchema(ctx context.Context) error {
 	var ready bool
-	if err := s.db.QueryRowContext(ctx, schemaCheckSQL).Scan(&ready); err != nil {
+	if err := s.access.QueryRowContext(ctx, schemaCheckSQL).Scan(&ready); err != nil {
 		return fmt.Errorf("check the repository schema: %w", err)
 	}
 	if !ready {
@@ -724,7 +732,7 @@ func (s *PostgresStore) requireSchema(ctx context.Context) error {
 	// check is here because a change without its record is the failure this
 	// store exists to prevent.
 	var ledger bool
-	if err := s.db.QueryRowContext(ctx, auditSchemaCheckSQL).Scan(&ledger); err != nil {
+	if err := s.access.QueryRowContext(ctx, auditSchemaCheckSQL).Scan(&ledger); err != nil {
 		return fmt.Errorf("check the audit schema: %w", err)
 	}
 	if !ledger {

@@ -54,8 +54,14 @@ type Executor interface {
 // It is the single write path, so the identifier, the JSON encoding, and the
 // null handling of an absent actor or scope are decided once.
 func Record(ctx context.Context, executor Executor, event Event) error {
+	_, err := RecordWithID(ctx, executor, event)
+	return err
+}
+
+// RecordWithID writes an event and returns its identifier for related writes.
+func RecordWithID(ctx context.Context, executor Executor, event Event) (string, error) {
 	if err := event.Validate(); err != nil {
-		return err
+		return "", err
 	}
 
 	id, err := uuid.NewV7()
@@ -64,7 +70,7 @@ func Record(ctx context.Context, executor Executor, event Event) error {
 	}
 	detail, err := encodeDetail(event.Detail)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	_, err = executor.ExecContext(ctx, insertSQL,
@@ -81,9 +87,9 @@ func Record(ctx context.Context, executor Executor, event Event) error {
 		nullable(event.UserAgent),
 	)
 	if err != nil {
-		return fmt.Errorf("record the audit event %s: %w", event.Action, err)
+		return "", fmt.Errorf("record the audit event %s: %w", event.Action, err)
 	}
-	return nil
+	return id.String(), nil
 }
 
 // encodeDetail renders a detail blob.

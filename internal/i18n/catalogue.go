@@ -38,6 +38,10 @@ const (
 	IDNavSkipToContent = "nav.skip_to_content"
 	IDNavRepositories  = "nav.repositories"
 
+	IDNotificationsHeading = "notifications.heading"
+	IDNotificationsSignIn  = "notifications.sign_in"
+	IDNotificationsInvalid = "notifications.invalid"
+
 	IDRepoVisibilityPrivate = "repo.visibility.private"
 	IDRepoVisibilityPublic  = "repo.visibility.public"
 	IDRepoNoDescription     = "repo.no_description"
@@ -301,7 +305,42 @@ const (
 // frontend.md states, because a sentence assembled from fragments cannot be
 // reordered by a translator.
 var enUS = map[string]string{
-	IDSiteName: "GitNest",
+	IDNotificationsHeading:                  "Notifications",
+	IDNotificationsSignIn:                   "Sign in to view your notifications.",
+	IDNotificationsInvalid:                  "Check the notification action or page and try again.",
+	"notifications.all":                     "All notifications",
+	"notifications.unread":                  "Unread",
+	"notifications.read":                    "Read",
+	"notifications.unread_count":            "Unread (%d)",
+	"notifications.read_all":                "Mark all as read",
+	"notifications.mark_read":               "Mark as read",
+	"notifications.history":                 "Notification history (%d)",
+	"notifications.empty":                   "No notifications",
+	"notifications.no_unread":               "No unread notifications",
+	"notifications.newer":                   "Newer notifications",
+	"notifications.older":                   "Older notifications",
+	"notifications.subscription":            "Thread subscription",
+	"notifications.subscription_error":      "Could not load your thread subscription.",
+	"notifications.participating":           "Participating",
+	"notifications.subscribe":               "Subscribe to all activity",
+	"notifications.unsubscribe":             "Unsubscribe from all activity",
+	"notifications.ignore":                  "Ignore",
+	"notifications.mute":                    "Mute thread",
+	"notifications.unmute":                  "Unmute thread",
+	"notifications.event.issue.created":     "Issue opened",
+	"notifications.event.issue.closed":      "Issue closed",
+	"notifications.event.issue.reopened":    "Issue reopened",
+	"notifications.event.issue.transferred": "Issue transferred",
+	"notifications.event.comment.created":   "New comment",
+	"notifications.event.issue.mentioned":   "Mention added to issue",
+	"notifications.event.comment.mentioned": "Mention added to comment",
+	"notifications.reason.author":           "You opened this issue",
+	"notifications.reason.assigned":         "Assigned to you",
+	"notifications.reason.mentioned":        "You were mentioned",
+	"notifications.reason.commented":        "You participated",
+	"notifications.reason.subscribed":       "You subscribed",
+	"notifications.reason.review-requested": "Your review was requested",
+	IDSiteName:                              "GitNest",
 
 	IDNavSkipToContent: "Skip to content",
 	IDNavRepositories:  "Repositories",

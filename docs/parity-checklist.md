@@ -197,7 +197,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 
 - [x] Comments with Markdown, edit history, and delete-with-audit — P2
 - [x] Stable comment ordering by creation time plus identifier — P2
-- [ ] `@user` mentions with notification and access-respecting rendering — P2
+- [x] `@user` mentions with notification and access-respecting rendering — P2
 - [x] `#123` and `owner/repo#123` reference resolution with a link table — P2
 - [x] Cross-references recorded in both timelines — P2
 - [x] Emoji reactions from a fixed allowlist with idempotent toggling — P2
@@ -407,18 +407,18 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 
 ## Notifications — P2
 
-- [ ] Notification inbox grouped by thread — P2
+- [x] Notification inbox grouped by thread — P2
 - [ ] Notification reasons (author, assigned, mentioned, commented, subscribed, review requested) — P2
-- [ ] Per-thread subscription: participating, all activity, ignore — P2
-- [ ] Mute a thread — P2
-- [ ] Mark read, mark all read, and unread filtering — P2
-- [ ] Notification read state that survives a process restart — P2
-- [ ] Durable fan-out that produces one user-visible notification per event — P2
+- [x] Per-thread subscription: participating, all activity, ignore — P2
+- [x] Mute a thread — P2
+- [x] Mark read, mark all read, and unread filtering — P2
+- [x] Notification read state that survives a process restart — P2
+- [x] Durable fan-out that produces one user-visible notification per event — P2
 - [ ] Email delivery through a durable outbox with retry and bounded backoff — P2
 - [ ] Per-user email settings and a digest option — P2
 - [ ] Signed, expiring reply and unsubscribe links — P2
 - [ ] Notification retention window — P8
-- [ ] Notification fan-out respecting private repository visibility — P2
+- [x] Notification fan-out respecting private repository visibility — P2
 
 ## Actions and CI — P5 (minimal version first: run a workflow, logs, status checks; matrix builds and caches later)
 

@@ -11,9 +11,19 @@ import (
 	"github.com/google/uuid"
 )
 
-type PostgresStore struct{ db *sql.DB }
+type PostgresStore struct {
+	db     *sql.DB
+	access interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	}
+}
 
-func NewPostgresStore(db *sql.DB) *PostgresStore { return &PostgresStore{db: db} }
+func NewPostgresStore(db *sql.DB) *PostgresStore { return &PostgresStore{db: db, access: db} }
+
+// WithAccessTransaction binds the membership and team grant reads to tx.
+func (s *PostgresStore) WithAccessTransaction(tx *sql.Tx) *PostgresStore {
+	return &PostgresStore{db: s.db, access: tx}
+}
 
 const orgColumns = `id, login, display_name, avatar_url, bio, location, website, created_at, updated_at`
 
@@ -126,7 +136,7 @@ func (s *PostgresStore) UpdateProfile(ctx context.Context, id string, values map
 
 func (s *PostgresStore) Membership(ctx context.Context, orgID, userID string) (Role, bool, error) {
 	var role string
-	err := s.db.QueryRowContext(ctx, "SELECT role FROM organization_members WHERE organization_id=$1 AND user_id=$2", orgID, userID).Scan(&role)
+	err := s.access.QueryRowContext(ctx, "SELECT role FROM organization_members WHERE organization_id=$1 AND user_id=$2", orgID, userID).Scan(&role)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}

@@ -1,0 +1,55 @@
+{{ define "notification_event" }}
+<strong>{{ T (printf "notifications.event.%s" .Action) }}</strong>
+<span>{{ T (printf "notifications.reason.%s" .Reason) }}</span>
+<time datetime="{{ .CreatedAt.UTC.Format "2006-01-02T15:04:05Z" }}">{{ .CreatedAt.UTC.Format "2006-01-02 15:04 UTC" }}</time>
+{{ end }}
+
+{{ define "content" }}
+<article>
+  <h1>{{ T "notifications.heading" }}</h1>
+  <nav aria-label="{{ T "notifications.heading" }}">
+    <a href="{{ .InboxHref }}"{{ if and (not .Unread) (not .Detail) }} aria-current="page"{{ end }}>{{ T "notifications.all" }}</a>
+    <a href="{{ .InboxHref }}?unread=true"{{ if and .Unread (not .Detail) }} aria-current="page"{{ end }}>{{ T "notifications.unread" }}</a>
+  </nav>
+  {{ if and .Rows .CSRF (not .Detail) }}
+  <form method="post" action="{{ .InboxHref }}">
+    <input type="hidden" name="csrf_token" value="{{ .CSRF }}">
+    <input type="hidden" name="back" value="{{ .Back }}">
+    <button type="submit" name="action" value="read-all">{{ T "notifications.read_all" }}</button>
+  </form>
+  {{ end }}
+  {{ range .Rows }}
+  <section>
+    <h2><a href="{{ .IssueHref }}">{{ .Title }}</a></h2>
+    <p>{{ .Owner }}/{{ .Repository }} #{{ .Number }} ·
+      {{ if .Unread }}{{ T "notifications.unread_count" .Unread }}{{ else }}{{ T "notifications.read" }}{{ end }}
+    </p>
+    {{ if not $.Detail }}
+    <p>{{ template "notification_event" .Latest }}</p>
+    <p><a href="{{ .ThreadHref }}">{{ T "notifications.history" .Total }}</a></p>
+    {{ end }}
+    {{ if and .Unread $.CSRF }}
+    <form method="post" action="{{ .ThreadHref }}">
+      <input type="hidden" name="csrf_token" value="{{ $.CSRF }}">
+      <input type="hidden" name="back" value="{{ $.Back }}">
+      <button type="submit" name="action" value="read">{{ T "notifications.mark_read" }}</button>
+    </form>
+    {{ end }}
+    {{ template "notification_subscription" .Subscription }}
+    {{ if .Events }}
+    <ol>
+      {{ range .Events }}
+      <li>{{ template "notification_event" . }} ·
+        {{ if .ReadAt }}{{ T "notifications.read" }}{{ else }}{{ T "notifications.unread" }}{{ end }}
+      </li>
+      {{ end }}
+    </ol>
+    {{ end }}
+  </section>
+  {{ else }}
+  <p>{{ if .Unread }}{{ T "notifications.no_unread" }}{{ else }}{{ T "notifications.empty" }}{{ end }}</p>
+  {{ end }}
+  {{ if .NewerHref }}<a href="{{ .NewerHref }}">{{ T "notifications.newer" }}</a>{{ end }}
+  {{ if .OlderHref }}<a href="{{ .OlderHref }}">{{ T "notifications.older" }}</a>{{ end }}
+</article>
+{{ end }}

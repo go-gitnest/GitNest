@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/go-gitnest/GitNest/internal/notifications"
 	"github.com/go-gitnest/GitNest/internal/references"
 )
 
@@ -60,12 +61,19 @@ const commentFrom = `issue_comments
 
 // PostgresStore is the database-backed store.
 type PostgresStore struct {
-	db *sql.DB
+	db            *sql.DB
+	notifications *notifications.Service
 }
 
 // NewPostgresStore returns a store over a database handle.
 func NewPostgresStore(db *sql.DB) *PostgresStore {
 	return &PostgresStore{db: db}
+}
+
+// WithNotifications enables inbox delivery in the comment write transaction.
+func (s *PostgresStore) WithNotifications(service *notifications.Service) *PostgresStore {
+	s.notifications = service
+	return s
 }
 
 // Create stores a comment.
@@ -93,9 +101,17 @@ func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (Comment,
 		}
 		created = inserted
 		if len(input.Links.References)+len(input.Links.MentionIDs) > 0 {
-			return references.RecordTx(ctx, tx, references.RecordInput{
+			if err := references.RecordTx(ctx, tx, references.RecordInput{
 				SourceIssueID: created.IssueID, SourceCommentID: created.ID, Written: created.CreatedAt,
 				References: input.Links.References, MentionIDs: input.Links.MentionIDs,
+			}); err != nil {
+				return err
+			}
+		}
+		if s.notifications != nil {
+			return s.notifications.FanOut(ctx, tx, notifications.Event{
+				ID: created.ID, IssueID: created.IssueID, ActorID: input.AuthorID,
+				Action: notifications.CommentCreated, MentionIDs: input.Links.MentionIDs,
 			})
 		}
 		return nil
@@ -268,9 +284,23 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (Comment, err
 		if err != nil {
 			return err
 		}
-		return references.RecordTx(ctx, tx, references.RecordInput{
+		links := references.RecordInput{
 			SourceIssueID: updated.IssueID, SourceCommentID: updated.ID, Written: *updated.EditedAt,
 			References: input.Links.References, MentionIDs: input.Links.MentionIDs,
+		}
+		var added []string
+		if s.notifications != nil {
+			added, err = references.AddedMentionsTx(ctx, tx, links)
+			if err != nil {
+				return err
+			}
+		}
+		if err := references.RecordTx(ctx, tx, links); err != nil || len(added) == 0 {
+			return err
+		}
+		return s.notifications.FanOut(ctx, tx, notifications.Event{
+			ID: updated.ID, IssueID: updated.IssueID, ActorID: input.Revision.EditorID,
+			Action: notifications.CommentMentioned, Version: updated.Version, MentionIDs: added,
 		})
 	})
 	if err != nil {

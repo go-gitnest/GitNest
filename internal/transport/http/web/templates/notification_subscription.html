@@ -1,0 +1,19 @@
+{{ define "notification_subscription" }}
+{{ if .CSRF }}
+<form method="post" action="{{ .Action }}">
+  <input type="hidden" name="csrf_token" value="{{ .CSRF }}">
+  {{ if .Back }}<input type="hidden" name="back" value="{{ .Back }}">{{ end }}
+  <fieldset>
+    <legend>{{ T "notifications.subscription" }}</legend>
+    <button type="submit" name="action" value="unsubscribe"{{ if eq .Mode "participating" }} aria-current="true"{{ end }}>{{ if eq .Mode "all" }}{{ T "notifications.unsubscribe" }}{{ else }}{{ T "notifications.participating" }}{{ end }}</button>
+    <button type="submit" name="action" value="subscribe"{{ if eq .Mode "all" }} aria-current="true"{{ end }}>{{ T "notifications.subscribe" }}</button>
+    <button type="submit" name="action" value="ignore"{{ if eq .Mode "ignore" }} aria-current="true"{{ end }}>{{ T "notifications.ignore" }}</button>
+    {{ if .Muted }}
+    <button type="submit" name="action" value="unmute">{{ T "notifications.unmute" }}</button>
+    {{ else }}
+    <button type="submit" name="action" value="mute">{{ T "notifications.mute" }}</button>
+    {{ end }}
+  </fieldset>
+</form>
+{{ end }}
+{{ end }}
