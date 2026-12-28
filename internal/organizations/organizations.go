@@ -203,6 +203,12 @@ func (s *Service) ListMembers(ctx context.Context, in MemberListInput) ([]Member
 	return s.store.ListMembers(ctx, in.OrganizationID, strings.TrimSpace(in.Search))
 }
 
+// RequireMember applies the shared organization membership decision to a read
+// surface that does not need to load the member list itself.
+func (s *Service) RequireMember(ctx context.Context, actor repository.Principal, organizationID string) error {
+	return s.require(ctx, actor, organizationID, RoleMember)
+}
+
 func (s *Service) AddMember(ctx context.Context, in MemberInput) error {
 	if err := s.require(ctx, in.Actor, in.OrganizationID, RoleOwner); err != nil {
 		return err

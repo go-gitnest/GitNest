@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/go-gitnest/GitNest/internal/activity"
+	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/go-gitnest/GitNest/internal/comments"
 	"github.com/go-gitnest/GitNest/internal/config"
 	"github.com/go-gitnest/GitNest/internal/gittransport"
@@ -130,6 +132,13 @@ func (a *App) Run(ctx context.Context) error {
 	api.RegisterSettings(mux, accounts, owners, repositories)
 	api.RegisterTransfers(mux, accounts, owners, repositories)
 	api.RegisterOrganizations(mux, accounts, owners, organizationService, repositories)
+	activityService, err := activity.NewService(audit.NewReader(db.DB), repositories, organizationService)
+	if err != nil {
+		return fmt.Errorf("prepare the activity service: %w", err)
+	}
+	api.RegisterActivity(mux, accounts, owners, repositories, organizationService, activityService)
+	// The repository service owns fork visibility and is shared by the API and
+	// rendered fork list, so neither transport can invent a second permission rule.
 	// The issue surface. It is built on the issue service, which answers its own access
 	// questions through the same repository service the other transports call — so a page,
 	// a payload, and a Git operation cannot disagree about who may see what.
@@ -180,6 +189,8 @@ func (a *App) Run(ctx context.Context) error {
 		WithMilestones(milestoneService).
 		WithReferences(refs).
 		WithOrganizations(organizationService, repositories).
+		WithActivity(activityService).
+		WithForks(repositories).
 		WithCSRF(accounts)
 	renderer.Register(mux)
 

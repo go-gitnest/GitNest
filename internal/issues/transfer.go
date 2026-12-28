@@ -91,7 +91,7 @@ func (s *Service) Transfer(ctx context.Context, input TransferInput) (Transfer, 
 	event := s.event(input.Actor, audit.ActionIssueTransferred, input.Request)
 	event.ScopeID, event.SubjectID = issue.ID, issue.ID
 	event.Detail = map[string]any{
-		"from_repository_id": issue.RepositoryID, "from_number": issue.Number,
+		"from_repository_id": issue.RepositoryID, "repository_id": issue.RepositoryID, "from_number": issue.Number,
 		"to_repository_id": destination.ID,
 	}
 	moved, err := s.store.Transfer(ctx, StoreTransfer{

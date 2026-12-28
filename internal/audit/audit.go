@@ -58,6 +58,11 @@ const (
 	ActionRepoTransferRejected    = "repo.transfer_rejected"
 	ActionRepoTemplateEnabled     = "repo.template_enabled"
 	ActionRepoTemplateDisabled    = "repo.template_disabled"
+	ActionRepoForked              = "repo.forked"
+	ActionRepoIssuesToggled       = "repo.issues_toggled"
+	ActionRepoWikiToggled         = "repo.wiki_toggled"
+	ActionRepoProjectsToggled     = "repo.projects_toggled"
+	ActionRepoDiscussionsToggled  = "repo.discussions_toggled"
 
 	// The issue lifecycle, from the phase-2 block of the catalogue:
 	//
@@ -122,6 +127,9 @@ const (
 	ActionOrganizationMemberAdded       = "org.member_added"
 	ActionOrganizationMemberRemoved     = "org.member_removed"
 	ActionOrganizationMemberRoleChanged = "org.member_role_changed"
+	ActionOrganizationDeleted           = "org.deleted"
+	ActionOrganizationInvitationCreated = "org.invitation_created"
+	ActionOrganizationInvitationRevoked = "org.invitation_revoked"
 	ActionTeamCreated                   = "team.created"
 	ActionTeamUpdated                   = "team.updated"
 	ActionTeamDeleted                   = "team.deleted"
@@ -129,10 +137,13 @@ const (
 	ActionTeamMemberRemoved             = "team.member_removed"
 	ActionTeamMemberRoleChanged         = "team.member_role_changed"
 	ActionTeamParentChanged             = "team.parent_changed"
-	ActionTeamRepositoryGranted         = "team.repository_granted"
-	ActionTeamRepositoryRevoked         = "team.repository_revoked"
-	ActionOutsideCollaboratorInvited    = "org.outside_collaborator_invited"
-	ActionOutsideCollaboratorAccepted   = "org.outside_collaborator_accepted"
+	ActionTeamRepositoryGranted         = "team.repository_access_granted"
+	ActionTeamRepositoryRevoked         = "team.repository_access_revoked"
+	// Outside-collaborator invitations use the catalogue's organization
+	// invitation type. Acceptance grants repository access and uses the
+	// repository collaborator type below.
+	ActionOutsideCollaboratorInvited  = ActionOrganizationInvitationCreated
+	ActionOutsideCollaboratorAccepted = ActionRepoCollaboratorAdded
 )
 
 // ActorKind is the kind of principal that acted.

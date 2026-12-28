@@ -47,6 +47,11 @@ type RepositoryTransferReadService interface {
 	ViewTransfer(context.Context, repository.Principal, string) (repository.RepositoryTransfer, error)
 }
 
+// RepositoryForkService is the optional fork listing surface.
+type RepositoryForkService interface {
+	ListForks(context.Context, repository.Principal, string, int, int) (repository.ForkPage, error)
+}
+
 // ContentReader reads repository content. It is satisfied by
 // *gittransport.Reader.
 type ContentReader interface {
@@ -84,6 +89,16 @@ type repositoryResponse struct {
 	// inferred from a status code.
 	Permission string `json:"permission"`
 	IsTemplate bool   `json:"is_template"`
+}
+
+type repositoryLink struct {
+	Owner string `json:"owner"`
+	Name  string `json:"name"`
+}
+
+type forkResponse struct {
+	repositoryResponse
+	Upstream repositoryLink `json:"upstream"`
 }
 
 func newRepositoryResponse(row repository.Repository, owner string, level repository.Level) repositoryResponse {
@@ -290,6 +305,44 @@ func repositoryRoutes(mux *http.ServeMux, accounts AccountService, owners Reposi
 		writeAPIJSON(w, http.StatusOK, public, newRepositoryResponse(row, owner.Username, level))
 	})
 
+	mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/forks", func(w http.ResponseWriter, r *http.Request) {
+		row, owner, level, ok := resolveRepository(w, r, accounts, owners, repositories, repository.LevelRead)
+		if !ok {
+			return
+		}
+		lister, ok := repositories.(RepositoryForkService)
+		if !ok {
+			writeError(w, http.StatusServiceUnavailable, "the fork listing is unavailable")
+			return
+		}
+		page, err := parsePagination(r)
+		if err != nil {
+			writeValidationError(w, err)
+			return
+		}
+		found, err := lister.ListForks(r.Context(), principalFor(viewer(r, accounts)), row.ID, page.perPage, page.offset())
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		if link := linkHeader(r, page, found.HasMore); link != "" {
+			w.Header().Set("Link", link)
+		}
+		items := make([]forkResponse, 0, len(found.Forks))
+		for _, fork := range found.Forks {
+			forkLevel := repository.LevelRead
+			if resolved, resolveErr := resolveForkLevel(r.Context(), repositories, principalFor(viewer(r, accounts)), fork.Repository); resolveErr == nil {
+				forkLevel = resolved
+			}
+			items = append(items, forkResponse{
+				repositoryResponse: newRepositoryResponse(fork.Repository, fork.Owner, forkLevel),
+				Upstream:           repositoryLink{Owner: owner.Username, Name: row.Name},
+			})
+		}
+		public := row.Visibility == repository.VisibilityPublic && level == repository.LevelRead
+		writeAPIJSON(w, http.StatusOK, public, items)
+	})
+
 	// The read surfaces below all answer the same way a rendered page would, so
 	// the browser and a script cannot disagree.
 	mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/contents/{path...}", func(w http.ResponseWriter, r *http.Request) {
@@ -377,6 +430,21 @@ func repositoryRoutes(mux *http.ServeMux, accounts AccountService, owners Reposi
 		public := row.Visibility == repository.VisibilityPublic && level == repository.LevelRead
 		writeAPIJSON(w, http.StatusOK, public, items)
 	})
+}
+
+func resolveForkLevel(ctx context.Context, repositories RepositoryService, actor repository.Principal, row repository.Repository) (repository.Level, error) {
+	if row.OrganizationID != "" {
+		resolver, ok := repositories.(interface {
+			ResolveOrganization(context.Context, repository.Principal, string, string) (repository.Repository, repository.Level, error)
+		})
+		if !ok {
+			return repository.LevelNone, repository.ErrNotFound
+		}
+		_, level, err := resolver.ResolveOrganization(ctx, actor, row.OrganizationID, row.Name)
+		return level, err
+	}
+	_, level, err := repositories.Resolve(ctx, actor, row.OwnerID, row.Name)
+	return level, err
 }
 
 // RegisterRepositories adds the repository endpoints to mux.

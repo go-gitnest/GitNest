@@ -42,3 +42,34 @@ func TestPrivateForkInheritsOutsideCollaboratorAndTeamGrantsFromUpstream(t *test
 		t.Fatalf("unrelated account saw private fork: %v", err)
 	}
 }
+
+func (f *fakeStore) ListForks(_ context.Context, upstreamID string) ([]Fork, error) {
+	forks := make([]Fork, 0)
+	for _, row := range f.repositories {
+		if row.UpstreamID == upstreamID {
+			forks = append(forks, Fork{Repository: row, Owner: row.OwnerID})
+		}
+	}
+	return forks, nil
+}
+
+func TestForkListingFiltersPrivateForksBeforePaging(t *testing.T) {
+	store := newFakeStore()
+	now := time.Unix(0, 0).UTC()
+	store.repositories = []Repository{
+		{ID: "upstream", OwnerID: "owner", Name: "source", Visibility: VisibilityPublic, StorageID: "storage-a", CreatedAt: now, UpdatedAt: now},
+		{ID: "public-fork", OwnerID: "fork-owner", Name: "public-copy", Visibility: VisibilityPublic, UpstreamID: "upstream", StorageID: "storage-b", CreatedAt: now, UpdatedAt: now},
+		{ID: "private-fork", OwnerID: "private-owner", Name: "private-copy", Visibility: VisibilityPrivate, UpstreamID: "upstream", StorageID: "storage-c", CreatedAt: now, UpdatedAt: now},
+	}
+	store.folded["upstream"] = "source"
+	store.folded["public-fork"] = "public-copy"
+	store.folded["private-fork"] = "private-copy"
+	service := NewService(store)
+	page, err := service.ListForks(context.Background(), Anonymous(), "upstream", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Forks) != 1 || page.Forks[0].Repository.ID != "public-fork" || page.HasMore {
+		t.Fatalf("anonymous forks = %+v, more=%v", page.Forks, page.HasMore)
+	}
+}

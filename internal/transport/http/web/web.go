@@ -135,6 +135,8 @@ type Handler struct {
 	milestones        MilestoneService
 	organizations     OrganizationReadService
 	organizationRepos OrganizationRepositoryService
+	activity          ActivityReadService
+	forks             ForkReadService
 }
 
 // statusCarrier is implemented by a page that must answer with a status other than 200.
@@ -214,7 +216,7 @@ func NewHandler(repositories RepositoryService, content ContentReader, owners Ow
 }
 
 // renderablePages are the templates that define a `content` block.
-var renderablePages = []string{"overview.html", "tree.html", "file.html", "commits.html", "issues.html", "issue.html", "issue_new.html", "labels.html", "milestones.html", "organization.html", "organization_new.html", "settings.html", "transfer.html", "error.html"}
+var renderablePages = []string{"overview.html", "tree.html", "file.html", "commits.html", "issues.html", "issue.html", "issue_new.html", "labels.html", "milestones.html", "organization.html", "organization_new.html", "settings.html", "transfer.html", "events.html", "forks.html", "error.html"}
 
 // prefixEach prefixes each template name with its directory.
 func prefixEach(names []string) []string {
@@ -289,6 +291,13 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		if h.csrf != nil {
 			mux.HandleFunc("POST /organizations/new", h.organizationCreate)
 		}
+	}
+	if h.activity != nil {
+		mux.HandleFunc("GET /{owner}/{repo}/events", h.repositoryEvents)
+		mux.HandleFunc("GET /orgs/{org}/events", h.organizationEvents)
+	}
+	if h.forks != nil {
+		mux.HandleFunc("GET /{owner}/{repo}/forks", h.forkList)
 	}
 	if _, ok := h.repositories.(RepositoryOperationsService); ok && h.csrf != nil {
 		mux.HandleFunc("GET /{owner}/{repo}/settings/operations", h.repositorySettings)

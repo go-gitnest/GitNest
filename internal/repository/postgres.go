@@ -525,6 +525,50 @@ func (s *PostgresStore) ListVisible(ctx context.Context, query ListQuery) ([]Rep
 	return found, rows.Err()
 }
 
+// ListForks returns fork metadata in a stable newest-first order. The service
+// applies the viewer's visibility decision before pagination.
+func (s *PostgresStore) ListForks(ctx context.Context, upstreamID string) ([]Fork, error) {
+	if err := s.requireSchema(ctx); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT r.id, COALESCE(r.owner_id::text, ''), COALESCE(r.organization_id::text, ''),
+		       COALESCE(r.upstream_id::text, ''), r.name, r.description, r.visibility,
+		       COALESCE(r.default_branch, ''), r.storage_id, r.archived_at IS NOT NULL,
+		       r.is_template, r.created_at, r.updated_at, COALESCE(owner.username, org.login, '')
+		FROM repositories r
+		LEFT JOIN users owner ON owner.id = r.owner_id
+		LEFT JOIN organizations org ON org.id = r.organization_id
+		WHERE r.upstream_id = $1
+		ORDER BY r.created_at DESC, r.id DESC`, upstreamID)
+	if err != nil {
+		return nil, fmt.Errorf("list repository forks: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	forks := make([]Fork, 0)
+	for rows.Next() {
+		var fork Fork
+		if err := scanRepositoryWithOwner(rows, &fork); err != nil {
+			return nil, fmt.Errorf("read a repository fork: %w", err)
+		}
+		forks = append(forks, fork)
+	}
+	return forks, rows.Err()
+}
+
+func scanRepositoryWithOwner(row interface{ Scan(...any) error }, fork *Fork) error {
+	var visibility string
+	if err := row.Scan(&fork.Repository.ID, &fork.Repository.OwnerID, &fork.Repository.OrganizationID,
+		&fork.Repository.UpstreamID, &fork.Repository.Name, &fork.Repository.Description,
+		&visibility, &fork.Repository.DefaultBranch, &fork.Repository.StorageID,
+		&fork.Repository.Archived, &fork.Repository.IsTemplate, &fork.Repository.CreatedAt,
+		&fork.Repository.UpdatedAt, &fork.Owner); err != nil {
+		return err
+	}
+	fork.Repository.Visibility = Visibility(visibility)
+	return nil
+}
+
 // SetCollaborator adds or updates a direct grant and records it.
 //
 // The insert is told apart from the update by `xmax`, which PostgreSQL sets on a

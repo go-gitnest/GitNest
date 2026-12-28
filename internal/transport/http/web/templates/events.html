@@ -1,0 +1,12 @@
+{{ define "content" }}
+<article>
+  {{ if .FullName }}<h1>{{ .FullName }} activity</h1>{{ else }}<h1>{{ .Organization.DisplayName }} activity</h1>{{ end }}
+  {{ if .Events }}
+  <ol>
+    {{ range .Events }}<li><strong>{{ .Type }}</strong>{{ if .Actor }} by {{ .Actor }}{{ end }} <time>{{ .At }}</time></li>{{ end }}
+  </ol>
+  {{ else }}<p>No activity</p>{{ end }}
+  {{ if .OlderHref }}<a href="{{ .OlderHref }}">Newer activity</a>{{ end }}
+  {{ if .MoreHref }}<a href="{{ .MoreHref }}">Older activity</a>{{ end }}
+</article>
+{{ end }}
