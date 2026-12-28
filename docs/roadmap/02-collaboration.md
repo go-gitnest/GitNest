@@ -861,7 +861,11 @@ first release.
 
 ### W2.12 Repository transfer between owners
 
-- **Status:** not started
+- **Status:** implemented. A transfer stays pending until the receiving user, or an owner of the
+  receiving organization, accepts it; decline and cancel are supported, name collisions under the
+  target owner are checked at initiation and acceptance, and the repository's immutable storage id
+  is untouched. A repository can be marked as a template, and creating from a template copies its
+  Git content without copying issues or other metadata.
 - **Deliverable:** Moving a repository between owners with a target acceptance step, and repository
   templates.
 - **Depends on:** W2.10

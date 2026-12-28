@@ -171,6 +171,19 @@ func statusFor(err error) (int, string) {
 		return http.StatusServiceUnavailable, "the database is not migrated"
 	case errors.Is(err, identity.ErrUsernameTaken), errors.Is(err, identity.ErrEmailTaken), errors.Is(err, identity.ErrAdminExists):
 		return http.StatusConflict, err.Error()
+	case errors.Is(err, repository.ErrNotFound), errors.Is(err, repository.ErrTransferNotFound):
+		return http.StatusNotFound, "not found"
+	case errors.Is(err, repository.ErrForbidden), errors.Is(err, repository.ErrTransferTargetOnly):
+		return http.StatusForbidden, err.Error()
+	case errors.Is(err, repository.ErrNameTaken):
+		return http.StatusConflict, err.Error()
+	case errors.Is(err, repository.ErrTransferNotPending):
+		return http.StatusConflict, err.Error()
+	case errors.Is(err, repository.ErrTransferTarget), errors.Is(err, repository.ErrNotTemplate),
+		errors.Is(err, repository.ErrConfirmationRequired), errors.Is(err, repository.ErrNoChange):
+		return http.StatusUnprocessableEntity, err.Error()
+	case errors.Is(err, repository.ErrTemplateUnavailable), errors.Is(err, repository.ErrTransferUnavailable):
+		return http.StatusServiceUnavailable, "the repository operation is unavailable"
 
 	// The issue domain. The mapping lives here with the rest so there is one place that turns a
 	// domain error into a status, rather than one per handler.

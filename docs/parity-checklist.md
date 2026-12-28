@@ -104,10 +104,10 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [x] Change visibility between public and private with the required confirmation — P1
 - [x] Change the default branch — P1
 - [ ] Rename a repository with a redirect from the old path — P1
-- [ ] Transfer a repository between owners with a target acceptance step — P2
+- [x] Transfer a repository between owners with a target acceptance step — P2
 - [x] Archive and unarchive a repository (read-only when archived) — P1
 - [ ] Delete a repository as one audited operation removing metadata, storage, packages, and assets — P8
-- [ ] Repository templates: create a new repository from a template — P2
+- [x] Repository templates: create a new repository from a template — P2
 - [ ] Repository language detection and display — P1
 - [ ] Repository license and README detection — P1
 - [ ] Watch, star, and fork counts on the repository — P7

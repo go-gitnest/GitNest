@@ -17,6 +17,7 @@ const (
 	FieldVisibility    = "visibility"
 	FieldDefaultBranch = "default_branch"
 	FieldArchived      = "archived"
+	FieldIsTemplate    = "is_template"
 	FieldConfirmation  = "confirmation"
 	FieldRole          = "role"
 )
@@ -73,6 +74,8 @@ type UpdateSettingsInput struct {
 	DefaultBranch *string
 	// Archived archives or unarchives when it is not nil.
 	Archived *bool
+	// IsTemplate marks or unmarks the repository as a template.
+	IsTemplate *bool
 	// Confirmation satisfies the visibility transition, when one is requested.
 	Confirmation string
 	Request      audit.RequestContext
@@ -80,7 +83,7 @@ type UpdateSettingsInput struct {
 
 // IsEmpty reports whether the request would change nothing.
 func (i UpdateSettingsInput) IsEmpty() bool {
-	return i.Visibility == nil && i.DefaultBranch == nil && i.Archived == nil
+	return i.Visibility == nil && i.DefaultBranch == nil && i.Archived == nil && i.IsTemplate == nil
 }
 
 // UpdateSettings applies every provided setting to a repository.
@@ -177,6 +180,14 @@ func (s *Service) UpdateSettings(ctx context.Context, input UpdateSettingsInput)
 			Archived: *input.Archived, Request: input.Request,
 		})
 		if err := apply(next, archiveErr); err != nil {
+			return Repository{}, err
+		}
+	}
+	if input.IsTemplate != nil {
+		next, templateErr := s.SetTemplate(ctx, SetTemplateInput{
+			Actor: input.Actor, RepoID: found.ID, IsTemplate: *input.IsTemplate, Request: input.Request,
+		})
+		if err := apply(next, templateErr); err != nil {
 			return Repository{}, err
 		}
 	}

@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ type Service struct {
 	store              Store
 	now                func() time.Time
 	organizationAccess OrganizationAccess
+	templateStorage    TemplateStorage
 }
 
 // NewService wires the service to its storage.
@@ -34,6 +36,14 @@ func NewService(store Store) *Service {
 // WithOrganizationAccess wires the membership authority for organization-owned repositories.
 func (s *Service) WithOrganizationAccess(access OrganizationAccess) *Service {
 	s.organizationAccess = access
+	return s
+}
+
+// WithTemplateStorage supplies the storage operation used by template-backed
+// repository creation. The metadata service remains independent from the
+// filesystem layout, while the application wires both to the same layout.
+func (s *Service) WithTemplateStorage(storage TemplateStorage) *Service {
+	s.templateStorage = storage
 	return s
 }
 
@@ -82,6 +92,23 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Repository, er
 	if err != nil {
 		return Repository{}, err
 	}
+	var template Repository
+	if input.TemplateRepositoryID != "" {
+		var templateLevel Level
+		template, templateLevel, err = s.ResolveByID(ctx, input.Actor, input.TemplateRepositoryID)
+		if err != nil {
+			return Repository{}, err
+		}
+		if !templateLevel.Allows(LevelRead) {
+			return Repository{}, ErrNotFound
+		}
+		if !template.IsTemplate {
+			return Repository{}, ErrNotTemplate
+		}
+		if s.templateStorage == nil {
+			return Repository{}, ErrTemplateUnavailable
+		}
+	}
 
 	id := newID()
 	// The record is built here, where the decision was taken, and written by the
@@ -91,8 +118,11 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Repository, er
 		"name":       name,
 		"visibility": string(visibility),
 	}
+	if input.TemplateRepositoryID != "" {
+		event.Detail["template_repository_id"] = input.TemplateRepositoryID
+	}
 
-	return s.store.Create(ctx, New{
+	created, err := s.store.Create(ctx, New{
 		ID:             id,
 		OwnerID:        input.OwnerID,
 		OrganizationID: input.OrganizationID,
@@ -102,8 +132,18 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Repository, er
 		Visibility:     visibility,
 		// The storage identifier is generated once, here, and never changes:
 		// rename and transfer leave the bytes where they are.
-		StorageID: newID(),
+		StorageID:     newID(),
+		DefaultBranch: template.DefaultBranch,
 	}, event)
+	if err != nil {
+		return Repository{}, err
+	}
+	if input.TemplateRepositoryID != "" {
+		if err := s.templateStorage.CopyRepository(ctx, template.StorageID, created.StorageID); err != nil {
+			return Repository{}, fmt.Errorf("copy repository template content: %w", err)
+		}
+	}
+	return created, nil
 }
 
 // event assembles an audit record for a repository operation.

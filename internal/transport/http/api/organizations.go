@@ -220,11 +220,21 @@ func RegisterOrganizations(mux *http.ServeMux, accounts AccountService, owners R
 			writeDomainError(w, err)
 			return
 		}
-		var body struct{ Name, Description, Visibility string }
+		var body struct {
+			Name, Description, Visibility string
+			TemplateOwner                 string `json:"template_owner"`
+			TemplateRepo                  string `json:"template_repo"`
+			Template                      string `json:"template"`
+		}
 		if !decodeJSON(w, r, &body) {
 			return
 		}
-		created, err := repos.Create(r.Context(), repository.CreateInput{Actor: principalFor(user), OwnerID: user.ID, OrganizationID: org.ID, Name: body.Name, Description: body.Description, Visibility: repository.Visibility(body.Visibility), Request: requestContextFor(r)})
+		templateID, err := resolveTemplateID(r, owners, repos, principalFor(user), body.TemplateOwner, body.TemplateRepo, body.Template)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		created, err := repos.Create(r.Context(), repository.CreateInput{Actor: principalFor(user), OwnerID: user.ID, OrganizationID: org.ID, Name: body.Name, Description: body.Description, Visibility: repository.Visibility(body.Visibility), TemplateRepositoryID: templateID, Request: requestContextFor(r)})
 		if err != nil {
 			writeDomainError(w, err)
 			return

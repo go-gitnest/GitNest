@@ -277,6 +277,16 @@ const (
 	IDAppSettingsNoCollaborators   = "app.settings.no_collaborators"
 	IDAppSettingsArchivedNotice    = "app.settings.archived_notice"
 	IDAppSettingsLoadFailed        = "app.settings.load_failed"
+	IDAppSettingsTemplate          = "app.settings.template"
+	IDAppSettingsTemplateHint      = "app.settings.template_hint"
+	IDAppSettingsTransfer          = "app.settings.transfer"
+	IDAppSettingsTransferTarget    = "app.settings.transfer_target"
+	IDAppSettingsTransferSubmit    = "app.settings.transfer_submit"
+	IDAppTransferTitle             = "app.transfer.title"
+	IDAppTransferAccept            = "app.transfer.accept"
+	IDAppTransferDecline           = "app.transfer.decline"
+	IDAppTransferCancel            = "app.transfer.cancel"
+	IDAppTransferPending           = "app.transfer.pending"
 
 	// The grant roles, which a reader sees in the collaborator list.
 	IDRoleRead  = "role.read"
@@ -527,6 +537,16 @@ var enUS = map[string]string{
 	IDAppSettingsNoCollaborators:   "No collaborators yet. Only the owner has access.",
 	IDAppSettingsArchivedNotice:    "This repository is archived, so its contents are read-only. Its settings can still be changed.",
 	IDAppSettingsLoadFailed:        "The settings could not be loaded.",
+	IDAppSettingsTemplate:          "Repository template",
+	IDAppSettingsTemplateHint:      "A template provides Git content for new repositories. Issues, labels, and other metadata are not copied.",
+	IDAppSettingsTransfer:          "Transfer repository",
+	IDAppSettingsTransferTarget:    "Target owner",
+	IDAppSettingsTransferSubmit:    "Request transfer",
+	IDAppTransferTitle:             "Repository transfer",
+	IDAppTransferAccept:            "Accept transfer",
+	IDAppTransferDecline:           "Decline transfer",
+	IDAppTransferCancel:            "Cancel transfer",
+	IDAppTransferPending:           "This transfer is waiting for the receiving owner to accept it.",
 
 	IDRoleRead:  "Read",
 	IDRoleWrite: "Write",

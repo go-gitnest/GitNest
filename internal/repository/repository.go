@@ -143,9 +143,12 @@ type Repository struct {
 	// Archived marks a repository that refuses content changes. Its name, its
 	// visibility, and its access remain administrable, because the owner has to
 	// be able to unarchive it.
-	Archived  bool
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Archived bool
+	// IsTemplate marks a repository whose Git content may seed a new repository.
+	// Issues, labels, collaborators, and other metadata are never copied.
+	IsTemplate bool
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // New is a repository prepared for insertion.
@@ -159,6 +162,8 @@ type New struct {
 	Description    string
 	Visibility     Visibility
 	StorageID      string
+	DefaultBranch  string
+	IsTemplate     bool
 }
 
 // CreateInput is a caller's request to create a repository, before validation.
@@ -169,7 +174,66 @@ type CreateInput struct {
 	Name           string
 	Description    string
 	Visibility     Visibility
-	Request        audit.RequestContext
+	// TemplateRepositoryID requests a copy of a readable repository marked as a
+	// template. The new repository still follows the normal owner authorization.
+	TemplateRepositoryID string
+	Request              audit.RequestContext
+}
+
+// SetTemplateInput is a request to mark or unmark a repository as a template.
+type SetTemplateInput struct {
+	Actor      Principal
+	RepoID     string
+	IsTemplate bool
+	Request    audit.RequestContext
+}
+
+// RepositoryTransfer is one pending or completed ownership transfer.
+type RepositoryTransfer struct {
+	ID                   string
+	RepositoryID         string
+	SourceOwnerID        string
+	SourceOrganizationID string
+	TargetOwnerID        string
+	TargetOrganizationID string
+	InitiatedBy          string
+	Status               string
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+}
+
+// NewRepositoryTransfer is the transfer row prepared by the service.
+type NewRepositoryTransfer struct {
+	ID                   string
+	RepositoryID         string
+	SourceOwnerID        string
+	SourceOrganizationID string
+	TargetOwnerID        string
+	TargetOrganizationID string
+	InitiatedBy          string
+}
+
+const (
+	TransferPending  = "pending"
+	TransferAccepted = "accepted"
+	TransferDeclined = "declined"
+	TransferCanceled = "canceled"
+)
+
+// TransferInput starts a transfer to exactly one user or organization.
+type TransferInput struct {
+	Actor                Principal
+	RepoID               string
+	TargetOwnerID        string
+	TargetOrganizationID string
+	Request              audit.RequestContext
+}
+
+// TransferActionInput accepts, declines, or cancels a transfer.
+type TransferActionInput struct {
+	Actor      Principal
+	TransferID string
+	Request    audit.RequestContext
 }
 
 // RenameInput is a caller's request to rename a repository.
@@ -303,7 +367,14 @@ var (
 	// the confirmation it requires.
 	ErrConfirmationRequired = errors.New("this change requires an explicit confirmation")
 	// ErrNoChange reports an operation that would not change anything.
-	ErrNoChange = errors.New("the repository already has that value")
+	ErrNoChange            = errors.New("the repository already has that value")
+	ErrTransferUnavailable = errors.New("repository transfer storage is not available")
+	ErrTransferNotFound    = errors.New("repository transfer not found")
+	ErrTransferNotPending  = errors.New("repository transfer is no longer pending")
+	ErrTransferTarget      = errors.New("the transfer target is invalid")
+	ErrTransferTargetOnly  = errors.New("only the receiving owner may accept or decline this transfer")
+	ErrTemplateUnavailable = errors.New("repository template storage is not available")
+	ErrNotTemplate         = errors.New("the source repository is not a template")
 )
 
 // Store persists repositories and their collaborator grants.
@@ -361,6 +432,28 @@ type Store interface {
 
 	// Collaborators lists a repository's direct grants.
 	Collaborators(ctx context.Context, repoID string) ([]Collaborator, error)
+}
+
+// TransferStore persists transfer rows and applies an accepted transfer
+// atomically with its repository ownership change and audit record.
+type TransferStore interface {
+	CreateTransfer(context.Context, NewRepositoryTransfer, audit.Event) (RepositoryTransfer, error)
+	FindTransfer(context.Context, string) (RepositoryTransfer, error)
+	AcceptTransfer(context.Context, string, audit.Event) (Repository, error)
+	DeclineTransfer(context.Context, string, audit.Event) error
+	CancelTransfer(context.Context, string, audit.Event) error
+	TransferNameTaken(context.Context, string, string, string, string) (bool, error)
+}
+
+// TemplateStore persists the template flag.
+type TemplateStore interface {
+	SetTemplate(context.Context, string, bool, audit.Event) (Repository, error)
+}
+
+// TemplateStorage copies one bare repository's content to another storage ID.
+// The IDs are resolved by the storage layout and never come from a request path.
+type TemplateStorage interface {
+	CopyRepository(context.Context, string, string) error
 }
 
 // OrganizationAccess is the optional membership authority used for
