@@ -32,6 +32,7 @@ const (
 	EnvTmpRoot           = "GITNEST_TMP_ROOT"
 	EnvLogLevel          = "GITNEST_LOG_LEVEL"
 	EnvSSHListen         = "GITNEST_SSH_LISTEN"
+	EnvSSHHostKeyPath    = "GITNEST_SSH_HOST_KEY_PATH"
 	EnvReadHeaderTimeout = "GITNEST_READ_HEADER_TIMEOUT"
 	EnvShutdownTimeout   = "GITNEST_SHUTDOWN_TIMEOUT"
 	EnvSecretKey         = "GITNEST_SECRET_KEY"
@@ -124,9 +125,10 @@ type Config struct {
 
 	// LogLevel is the minimum level that is logged.
 	LogLevel LogLevel
-	// SSHListen is the Git-over-SSH listen address, unused until the SSH
-	// transport lands.
+	// SSHListen is the listen address used by the SSH run mode.
 	SSHListen string
+	// SSHHostKeyPath is the operator's private host key file, required by the SSH run mode.
+	SSHHostKeyPath string
 	// ReadHeaderTimeout bounds how long a client may take to send request
 	// headers.
 	ReadHeaderTimeout time.Duration
@@ -205,7 +207,7 @@ func LoadFrom(lookup func(name string) (string, bool)) (Config, error) {
 func read(lookup func(name string) (string, bool)) (map[string]string, []error) {
 	names := []string{
 		EnvHost, EnvPort, EnvPublicURL, EnvDatabaseURL, EnvDataDir, EnvRepoRoot,
-		EnvTmpRoot, EnvLogLevel, EnvSSHListen, EnvReadHeaderTimeout, EnvShutdownTimeout,
+		EnvTmpRoot, EnvLogLevel, EnvSSHListen, EnvSSHHostKeyPath, EnvReadHeaderTimeout, EnvShutdownTimeout,
 		EnvDBMaxOpenConns, EnvDBMaxIdleConns, EnvDBConnMaxLifetime, EnvDBConnMaxIdleTime, EnvDBAcquireTimeout,
 		EnvSecretKey, EnvSMTPHost, EnvSMTPPort, EnvSMTPFrom, EnvSMTPUsername, EnvSMTPPassword,
 	}
@@ -265,6 +267,7 @@ func build(present map[string]string) (Config, []error) {
 	if err := validateListenAddress(EnvSSHListen, cfg.SSHListen); err != nil {
 		errs = append(errs, err)
 	}
+	cfg.SSHHostKeyPath = valueOr(present, EnvSSHHostKeyPath, "")
 
 	cfg.ReadHeaderTimeout, errs = durationValue(present, EnvReadHeaderTimeout, defaultReadHeaderTimeout, errs)
 	cfg.ShutdownTimeout, errs = durationValue(present, EnvShutdownTimeout, defaultShutdownTimeout, errs)

@@ -48,6 +48,11 @@ const (
 	IDEmailSettingsDigestDaily = "email_settings.digest_daily"
 	IDEmailSettingsSave        = "email_settings.save"
 	IDEmailSettingsInvalid     = "email_settings.invalid"
+	IDSSHKeysHeading           = "ssh_keys.heading"
+	IDSSHKeysInvalidForm       = "ssh_keys.invalid_form"
+	IDSSHKeysInvalidKey        = "ssh_keys.invalid_key"
+	IDSSHKeysInvalidTitle      = "ssh_keys.invalid_title"
+	IDSSHKeysDuplicate         = "ssh_keys.duplicate"
 
 	IDRepoVisibilityPrivate = "repo.visibility.private"
 	IDRepoVisibilityPublic  = "repo.visibility.public"
@@ -322,6 +327,19 @@ var enUS = map[string]string{
 	IDEmailSettingsDigestDaily:              "Daily digest",
 	IDEmailSettingsSave:                     "Save email settings",
 	IDEmailSettingsInvalid:                  "Choose a valid email delivery mode.",
+	IDSSHKeysHeading:                        "SSH keys",
+	IDSSHKeysInvalidForm:                    "Check the form and try again.",
+	IDSSHKeysInvalidKey:                     "Enter one SSH public key in OpenSSH format.",
+	IDSSHKeysInvalidTitle:                   "Enter a title between 1 and 100 characters.",
+	IDSSHKeysDuplicate:                      "This SSH key is already registered.",
+	"ssh_keys.title":                        "Title",
+	"ssh_keys.public_key":                   "Public key",
+	"ssh_keys.add":                          "Add SSH key",
+	"ssh_keys.revoke":                       "Revoke",
+	"ssh_keys.revoke_title":                 "Revoke SSH key %s",
+	"ssh_keys.created":                      "Added",
+	"ssh_keys.last_used":                    "Last used",
+	"ssh_keys.revoked":                      "Revoked",
 	"notifications.all":                     "All notifications",
 	"notifications.unread":                  "Unread",
 	"notifications.read":                    "Read",

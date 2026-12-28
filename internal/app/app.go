@@ -81,9 +81,12 @@ func (a *App) Run(ctx context.Context) error {
 	// The account endpoints share one service instance, so everything that asks
 	// an access question — this transport today, others later — gets the same
 	// answer from the same code.
-	accounts := identity.NewService(identity.NewPostgresStore(db.DB), identity.Argon2idHasher{}).
+	identityStore := identity.NewPostgresStore(db.DB)
+	accounts := identity.NewService(identityStore, identity.Argon2idHasher{}).
 		WithThrottling(identity.DefaultLoginFailureLimit, identity.DefaultInvitationFailureLimit)
 	api.RegisterAccounts(mux, accounts, a.config.PublicURL)
+	sshKeys := identity.NewSSHKeyService(identityStore)
+	api.RegisterSSHKeys(mux, accounts, sshKeys)
 
 	// Repository storage and the Git transport.
 	//
@@ -207,6 +210,7 @@ func (a *App) Run(ctx context.Context) error {
 		WithActivity(activityService).
 		WithForks(repositories).
 		WithNotifications(inbox).
+		WithSSHKeys(sshKeys).
 		WithCSRF(accounts)
 	renderer.Register(mux)
 

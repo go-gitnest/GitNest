@@ -125,7 +125,8 @@ type Handler struct {
 	// csrf issues the token a state-changing form must carry. A handler without one renders the
 	// read surfaces and simply offers no forms, so the dependency is optional where the others
 	// are required.
-	csrf CSRFIssuer
+	csrf    CSRFIssuer
+	sshKeys *identity.SSHKeyService
 	// comments serves the issue page's conversation. It is nil when the caller did not provide one, in
 	// which case the section is not rendered rather than rendered broken.
 	comments  CommentService
@@ -218,7 +219,7 @@ func NewHandler(repositories RepositoryService, content ContentReader, owners Ow
 }
 
 // renderablePages are the templates that define a `content` block.
-var renderablePages = []string{"overview.html", "tree.html", "file.html", "commits.html", "issues.html", "issue.html", "issue_new.html", "labels.html", "milestones.html", "organization.html", "organization_new.html", "settings.html", "transfer.html", "events.html", "forks.html", "notifications.html", "email_settings.html", "error.html"}
+var renderablePages = []string{"overview.html", "tree.html", "file.html", "commits.html", "issues.html", "issue.html", "issue_new.html", "labels.html", "milestones.html", "organization.html", "organization_new.html", "settings.html", "transfer.html", "events.html", "forks.html", "notifications.html", "email_settings.html", "ssh_keys.html", "error.html"}
 
 // prefixEach prefixes each template name with its directory.
 func prefixEach(names []string) []string {
@@ -304,6 +305,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	if h.notifications != nil {
 		h.registerNotifications(mux)
 		h.registerEmailSettings(mux)
+	}
+	if h.sshKeys != nil && h.csrf != nil {
+		mux.HandleFunc("GET /settings/ssh", h.sshKeySettings)
+		mux.HandleFunc("POST /settings/ssh", h.sshKeySettingsPost)
 	}
 	if _, ok := h.repositories.(RepositoryOperationsService); ok && h.csrf != nil {
 		mux.HandleFunc("GET /{owner}/{repo}/settings/operations", h.repositorySettings)

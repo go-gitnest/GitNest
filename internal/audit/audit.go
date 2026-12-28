@@ -144,6 +144,9 @@ const (
 	// repository collaborator type below.
 	ActionOutsideCollaboratorInvited  = ActionOrganizationInvitationCreated
 	ActionOutsideCollaboratorAccepted = ActionRepoCollaboratorAdded
+
+	ActionSSHKeyAdded   = "key.ssh.added"
+	ActionSSHKeyRemoved = "key.ssh.removed"
 )
 
 // ActorKind is the kind of principal that acted.
@@ -194,6 +197,7 @@ const (
 	SubjectCollaborator = "collaborator"
 	// SubjectAccount is an account.
 	SubjectAccount = "account"
+	SubjectSSHKey  = "ssh_key"
 	// SubjectIssue is one issue.
 	SubjectIssue = "issue"
 	// SubjectComment is one comment.
