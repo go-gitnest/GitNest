@@ -86,6 +86,26 @@ func (s *Service) FanOut(ctx context.Context, tx *sql.Tx, event Event) error {
 	if err != nil {
 		return fmt.Errorf("record notifications: %w", err)
 	}
+	// The e-mail row is written on the same transaction as the inbox row. The
+	// settings join makes a disabled account opt out at enqueue time, while an
+	// absent settings row retains the default of enabled delivery.
+	for i, userID := range users {
+		outboxID, err := uuid.NewRandom()
+		if err != nil {
+			return fmt.Errorf("generate e-mail outbox identifier: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO email_outbox (id, user_id, issue_id, event_id, event_version, action, reason)
+			SELECT $1, n.user_id, n.issue_id, n.event_id, n.event_version, n.action, n.reason
+			FROM notifications n
+			LEFT JOIN user_email_settings e ON e.user_id = n.user_id
+			WHERE n.user_id = $2 AND n.action = $3 AND n.event_id = $4 AND n.event_version = $5
+			  AND COALESCE(e.is_enabled, TRUE)
+			ON CONFLICT (user_id, action, event_id, event_version) DO NOTHING`,
+			outboxID, userID, event.Action, event.ID, event.Version); err != nil {
+			return fmt.Errorf("record e-mail outbox row %d: %w", i, err)
+		}
+	}
 	return nil
 }
 

@@ -38,9 +38,16 @@ const (
 	IDNavSkipToContent = "nav.skip_to_content"
 	IDNavRepositories  = "nav.repositories"
 
-	IDNotificationsHeading = "notifications.heading"
-	IDNotificationsSignIn  = "notifications.sign_in"
-	IDNotificationsInvalid = "notifications.invalid"
+	IDNotificationsHeading     = "notifications.heading"
+	IDNotificationsSignIn      = "notifications.sign_in"
+	IDNotificationsInvalid     = "notifications.invalid"
+	IDEmailSettingsHeading     = "email_settings.heading"
+	IDEmailSettingsEnabled     = "email_settings.enabled"
+	IDEmailSettingsDigest      = "email_settings.digest"
+	IDEmailSettingsDigestOff   = "email_settings.digest_off"
+	IDEmailSettingsDigestDaily = "email_settings.digest_daily"
+	IDEmailSettingsSave        = "email_settings.save"
+	IDEmailSettingsInvalid     = "email_settings.invalid"
 
 	IDRepoVisibilityPrivate = "repo.visibility.private"
 	IDRepoVisibilityPublic  = "repo.visibility.public"
@@ -308,6 +315,13 @@ var enUS = map[string]string{
 	IDNotificationsHeading:                  "Notifications",
 	IDNotificationsSignIn:                   "Sign in to view your notifications.",
 	IDNotificationsInvalid:                  "Check the notification action or page and try again.",
+	IDEmailSettingsHeading:                  "Email notification settings",
+	IDEmailSettingsEnabled:                  "Send me notification email",
+	IDEmailSettingsDigest:                   "Delivery mode",
+	IDEmailSettingsDigestOff:                "One email per notification",
+	IDEmailSettingsDigestDaily:              "Daily digest",
+	IDEmailSettingsSave:                     "Save email settings",
+	IDEmailSettingsInvalid:                  "Choose a valid email delivery mode.",
 	"notifications.all":                     "All notifications",
 	"notifications.unread":                  "Unread",
 	"notifications.read":                    "Read",

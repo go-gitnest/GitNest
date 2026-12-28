@@ -896,7 +896,13 @@ first release.
 
 ### W2.14 Email delivery through a durable outbox
 
-- **Status:** not started
+- **Status:** implemented. Notification fan-out writes email outbox rows in the same transaction;
+  a dispatcher claims due rows and sends through SMTP behind a sender interface, retrying with
+  bounded exponential backoff up to a dead state after the attempt cap. Per-user email settings
+  cover enable/disable and a digest option that batches pending notifications into one message.
+  Unsubscribe and reply links are HMAC-signed and expiring; tampered or expired tokens are
+  rejected. Inbound reply-by-email ingestion is not implemented — the signed reply token and its
+  endpoint contract are the boundary for now.
 - **Deliverable:** Email delivery through a durable outbox with retry and bounded backoff, per-user email
   settings, a digest option, and signed expiring reply and unsubscribe links.
 - **Depends on:** W2.13

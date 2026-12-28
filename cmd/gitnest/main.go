@@ -117,6 +117,23 @@ func commands() []command {
 			},
 		},
 		{
+			name:    "worker",
+			summary: "deliver notification email from the durable outbox",
+			run: func(ctx context.Context, args []string, _ stdio) error {
+				if len(args) > 0 {
+					return fmt.Errorf("worker takes no arguments, got %q", args[0])
+				}
+				cfg, err := config.Load()
+				if err != nil {
+					return err
+				}
+				if err := configureLogging(cfg); err != nil {
+					return err
+				}
+				return app.RunWorker(ctx, cfg)
+			},
+		},
+		{
 			name:    "backup",
 			summary: "capture the database and repository storage as one verified recovery set",
 			run:     backupCommand,

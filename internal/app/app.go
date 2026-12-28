@@ -146,6 +146,11 @@ func (a *App) Run(ctx context.Context) error {
 			WithOrganizationAccess(organizations.NewService(organizationStore.WithAccessTransaction(tx)))
 	})
 	api.RegisterNotifications(mux, accounts, owners, repositories, inbox)
+	linkSigner, err := emailLinkSigner(a.config)
+	if err != nil {
+		return err
+	}
+	api.RegisterEmailRoutes(mux, accounts, inbox, linkSigner)
 
 	// The issue surface. It is built on the issue service, which answers its own access
 	// questions through the same repository service the other transports call — so a page,
