@@ -156,20 +156,26 @@ const (
 	IDCommentsGone      = "comments.error.gone"
 	IDCommentsTooLong   = "comments.error.too_long"
 
-	IDIssuesNewLink    = "issues.new_link"
-	IDIssuesNewTitle   = "issues.new_title"
-	IDIssuesNewSubmit  = "issues.new_submit"
-	IDIssuesNewWorking = "issues.new_working"
-	IDIssuesFormTitle  = "issues.form.title"
-	IDIssuesFormBody   = "issues.form.body"
-	IDIssuesFormSave   = "issues.form.save"
-	IDIssuesEdit       = "issues.form.edit_legend"
-	IDIssuesClose      = "issues.action.close"
-	IDIssuesReopen     = "issues.action.reopen"
-	IDIssuesDelete     = "issues.action.delete"
-	IDIssuesDeleteHint = "issues.action.delete_hint"
-	IDIssuesSaved      = "issues.action.saved"
-	IDIssuesCancel     = "issues.action.cancel"
+	IDIssuesNewLink     = "issues.new_link"
+	IDIssuesNewTitle    = "issues.new_title"
+	IDIssuesNewSubmit   = "issues.new_submit"
+	IDIssuesNewWorking  = "issues.new_working"
+	IDIssuesFormTitle   = "issues.form.title"
+	IDIssuesFormBody    = "issues.form.body"
+	IDIssuesFormSave    = "issues.form.save"
+	IDIssuesEdit        = "issues.form.edit_legend"
+	IDIssuesClose       = "issues.action.close"
+	IDIssuesReopen      = "issues.action.reopen"
+	IDIssuesDelete      = "issues.action.delete"
+	IDIssuesDeleteHint  = "issues.action.delete_hint"
+	IDIssuesSaved       = "issues.action.saved"
+	IDIssuesMoved       = "issues.moved"
+	IDIssuesTransfer    = "issues.transfer"
+	IDIssuesDestination = "issues.destination"
+	IDIssuesProgress    = "issues.task_progress"
+	IDIssuesToggle      = "issues.toggle"
+	IDIssuesReactions   = "issues.reactions"
+	IDIssuesCancel      = "issues.action.cancel"
 
 	IDIssuesTitleInvalid        = "issues.error.title_invalid"
 	IDIssuesBodyInvalid         = "issues.error.body_invalid"
@@ -402,20 +408,26 @@ var enUS = map[string]string{
 	IDCommentsGone:      "This comment no longer exists.",
 	IDCommentsTooLong:   "The comment is too long.",
 
-	IDIssuesNewLink:    "Open a new issue",
-	IDIssuesNewTitle:   "Open a new issue",
-	IDIssuesNewSubmit:  "Open the issue",
-	IDIssuesNewWorking: "Opening…",
-	IDIssuesFormTitle:  "Title",
-	IDIssuesFormBody:   "Description",
-	IDIssuesFormSave:   "Save",
-	IDIssuesEdit:       "Edit this issue",
-	IDIssuesClose:      "Close the issue",
-	IDIssuesReopen:     "Reopen the issue",
-	IDIssuesDelete:     "Delete the issue",
-	IDIssuesDeleteHint: "Deleting removes the issue. The record of the change is kept in the audit log.",
-	IDIssuesSaved:      "Your change was saved.",
-	IDIssuesCancel:     "Cancel",
+	IDIssuesNewLink:     "Open a new issue",
+	IDIssuesNewTitle:    "Open a new issue",
+	IDIssuesNewSubmit:   "Open the issue",
+	IDIssuesNewWorking:  "Opening…",
+	IDIssuesFormTitle:   "Title",
+	IDIssuesFormBody:    "Description",
+	IDIssuesFormSave:    "Save",
+	IDIssuesEdit:        "Edit this issue",
+	IDIssuesClose:       "Close the issue",
+	IDIssuesReopen:      "Reopen the issue",
+	IDIssuesDelete:      "Delete the issue",
+	IDIssuesDeleteHint:  "Deleting removes the issue. The record of the change is kept in the audit log.",
+	IDIssuesSaved:       "Your change was saved.",
+	IDIssuesMoved:       "This issue moved to this repository.",
+	IDIssuesTransfer:    "Transfer issue",
+	IDIssuesDestination: "Destination (owner/repository). The discussion will move with the issue. Labels and the milestone will be removed.",
+	IDIssuesProgress:    "Tasks %d/%d (%d%%)",
+	IDIssuesToggle:      "Toggle task %d",
+	IDIssuesReactions:   "Reactions",
+	IDIssuesCancel:      "Cancel",
 
 	IDIssuesTitleInvalid:        "The title must be between 1 and 256 characters.",
 	IDIssuesBodyInvalid:         "The description is too long.",

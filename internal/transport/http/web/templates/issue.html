@@ -1,4 +1,36 @@
 {{- /* One issue: its title, its rendered body, its close state, its controls, and its history. */ -}}
+{{ define "body_controls" }}
+  {{ if .Progress.Total }}
+  <p class="task-progress">{{ T "issues.task_progress" .Progress.Completed .Progress.Total .Progress.Percent }}</p>
+  {{ if .TaskNumbers }}
+  <form method="post" action="{{ .Action }}">
+    <input type="hidden" name="csrf_token" value="{{ .CSRF }}">
+    <input type="hidden" name="action" value="task">
+    <input type="hidden" name="version" value="{{ .Version }}">
+    {{ if .Comment }}<input type="hidden" name="comment_number" value="{{ .Comment }}">{{ end }}
+    {{ range $index, $number := .TaskNumbers }}
+    <button type="submit" name="task" value="{{ $index }}">{{ T "issues.toggle" $number }}</button>
+    {{ end }}
+  </form>
+  {{ end }}
+  {{ end }}
+  {{ if .Reactions }}
+  {{ if .CSRF }}
+  <form method="post" action="{{ .Action }}">
+    <input type="hidden" name="csrf_token" value="{{ .CSRF }}">
+    <input type="hidden" name="action" value="reaction">
+    {{ if .Comment }}<input type="hidden" name="comment_number" value="{{ .Comment }}">{{ end }}
+    <fieldset><legend>{{ T "issues.reactions" }}</legend>
+    {{ range .Reactions }}
+    <button type="submit" name="emoji" value="{{ .Emoji }}" aria-pressed="{{ .Reacted }}">{{ .Emoji }} ({{ .Count }})</button>
+    {{ end }}
+    </fieldset>
+  </form>
+  {{ else }}
+  <p>{{ T "issues.reactions" }} {{ range .Reactions }}{{ .Emoji }} ({{ .Count }}) {{ end }}</p>
+  {{ end }}
+  {{ end }}
+{{ end }}
 {{ define "content" }}
 <article>
   <h1>{{ T "issues.number" .Issue.Number }} {{ .Issue.Title }}</h1>
@@ -18,6 +50,8 @@
     `alert`, because it reports something that already happened.
   */ -}}
   {{ if .Saved }}<p role="status" class="status">{{ T "issues.action.saved" }}</p>{{ end }}
+  {{ if .Moved }}<p role="status" class="status">{{ T "issues.moved" }}</p>{{ end }}
+  {{ if and .Form.Error (not .Form.CanChange) }}<p role="alert">{{ .Form.Error }}</p>{{ end }}
 
   {{- /*
     The body is the sanitizer's output, produced by W2.1's renderer: raw HTML in a document never
@@ -26,6 +60,7 @@
     allowlist would not apply.
   */ -}}
   <div class="issue-body">{{ .Issue.RenderedBody }}</div>
+  {{ template "body_controls" .Issue.Controls }}
 
   {{- /*
     The controls are forms, so every operation works with scripting disabled. `.Form.CanChange` is
@@ -93,6 +128,13 @@
       confirmation step in the text rather than a scripted dialog, so it works without script.
     */ -}}
     {{ if .Form.CanDelete }}
+    <form method="post" action="{{ .Action }}">
+      <input type="hidden" name="csrf_token" value="{{ .Form.CSRF }}">
+      <input type="hidden" name="action" value="transfer">
+      <label for="destination">{{ T "issues.destination" }}</label>
+      <input type="text" id="destination" name="destination" required>
+      <button type="submit">{{ T "issues.transfer" }}</button>
+    </form>
     <form method="post" action="{{ .Action }}">
       <input type="hidden" name="csrf_token" value="{{ .Form.CSRF }}">
       <input type="hidden" name="action" value="delete">
@@ -263,6 +305,7 @@
         attribute, a URL, or a script, where the element allowlist would not apply.
       */ -}}
       <div class="comment-body">{{ .Body }}</div>
+      {{ template "body_controls" .Controls }}
 
       {{- /*
         W2.3 requires that an edit "does not rewrite history visible in the UI", so the previous

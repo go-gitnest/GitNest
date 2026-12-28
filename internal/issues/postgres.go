@@ -371,6 +371,80 @@ func (s *PostgresStore) Count(ctx context.Context, repositoryID string, state St
 	return count, nil
 }
 
+// Transfer keeps the issue's identity, so its comments, history and reactions
+// follow it. Labels and milestones are scoped to the old repository.
+func (s *PostgresStore) Transfer(ctx context.Context, input StoreTransfer) (Transfer, error) {
+	var moved Transfer
+	err := s.change(ctx, input.Event, func(tx *sql.Tx) error {
+		var number int64
+		err := tx.QueryRowContext(ctx, `
+			UPDATE repositories AS r SET next_issue_number = next_issue_number + 1
+			FROM users AS owner WHERE r.id = $1 AND owner.id = r.owner_id
+			RETURNING r.next_issue_number - 1, owner.username`,
+			input.DestinationRepositoryID).Scan(&number, &moved.DestinationOwner)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("allocate transfer number: %w", err)
+		}
+		// Only one concurrent move can still match the original address. A
+		// losing transaction rolls back its number as well.
+		var id string
+		err = tx.QueryRowContext(ctx, `
+			UPDATE issues SET repository_id = $4, number = $5, milestone_id = NULL,
+			                  updated_at = NOW(), version = version + 1
+			WHERE id = $1 AND repository_id = $2 AND number = $3 RETURNING id`,
+			input.IssueID, input.SourceRepositoryID, input.SourceNumber,
+			input.DestinationRepositoryID, number).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("move issue: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM issue_labels WHERE issue_id = $1`, id); err != nil {
+			return fmt.Errorf("detach source labels: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO issue_transfers (id, source_repository_id, source_number,
+				destination_repository_id, destination_number, issue_id, actor_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`, newIdentifier(), input.SourceRepositoryID,
+			input.SourceNumber, input.DestinationRepositoryID, number, id, input.Event.ActorID); err != nil {
+			return fmt.Errorf("record issue transfer: %w", err)
+		}
+		moved.Issue, err = readIssue(ctx, tx, `WHERE issues.id = $1`, id)
+		if err != nil {
+			return err
+		}
+		input.Event.Detail["to_number"] = number
+		return audit.Record(ctx, tx, input.Event)
+	})
+	if err != nil {
+		return Transfer{}, err
+	}
+	return moved, nil
+}
+
+// Moved joins the stable issue ID to its current address. Intermediate
+// destinations are never followed, even when an issue returns to its origin.
+func (s *PostgresStore) Moved(ctx context.Context, sourceRepositoryID string, number int64) (Transfer, error) {
+	var moved Transfer
+	err := s.db.QueryRowContext(ctx, `
+		SELECT i.repository_id, i.number, owner.username
+		FROM issue_transfers t JOIN issues i ON i.id = t.issue_id
+		JOIN repositories r ON r.id = i.repository_id JOIN users owner ON owner.id = r.owner_id
+		WHERE t.source_repository_id = $1 AND t.source_number = $2`,
+		sourceRepositoryID, number).Scan(&moved.Issue.RepositoryID, &moved.Issue.Number, &moved.DestinationOwner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Transfer{}, ErrNotFound
+	}
+	if err != nil {
+		return Transfer{}, fmt.Errorf("read issue redirect: %w", err)
+	}
+	return moved, nil
+}
+
 // change runs a mutation in a transaction, validating its record first.
 //
 // **The record is written by the mutation, not here**, because it must be written inside the

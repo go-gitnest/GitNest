@@ -7,6 +7,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
+	"github.com/go-gitnest/GitNest/internal/tasks"
 	"github.com/google/uuid"
 )
 
@@ -254,6 +255,7 @@ type EditInput struct {
 	IssueID      string
 	CommentID    string
 	Body         string
+	ToggleTask   *int
 	// ExpectedVersion is the version the caller read. It is required, because an edit that does not
 	// state what it read cannot detect a concurrent change.
 	ExpectedVersion int
@@ -268,19 +270,25 @@ func (s *Service) Edit(ctx context.Context, input EditInput) (Comment, error) {
 	if input.ExpectedVersion < 1 {
 		return Comment{}, ErrConflict
 	}
-	body, err := ValidateBody(input.Body)
-	if err != nil {
-		return Comment{}, err
-	}
-
 	comment, _, err := s.authorizeChange(ctx, input.Actor, input.RepositoryID, input.IssueID, input.CommentID)
 	if err != nil {
 		return Comment{}, err
 	}
-	// A deleted comment has no text to edit. Restoring one is not offered, because the body was
-	// cleared and there is nothing left to restore.
 	if comment.Deleted {
 		return Comment{}, ErrDeleted
+	}
+	if input.ToggleTask != nil {
+		if input.ExpectedVersion != comment.Version {
+			return Comment{}, ErrConflict
+		}
+		input.Body, _, err = tasks.Toggle(comment.Body, *input.ToggleTask)
+		if err != nil {
+			return Comment{}, err
+		}
+	}
+	body, err := ValidateBody(input.Body)
+	if err != nil {
+		return Comment{}, err
 	}
 	if body == comment.Body {
 		// Nothing would change, so nothing is written and no revision is appended. A history entry

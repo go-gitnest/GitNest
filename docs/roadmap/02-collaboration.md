@@ -1,7 +1,7 @@
 # Collaboration roadmap
 
 **Phase:** 2
-**Status:** not started
+**Status:** in progress
 **Roadmap file:** docs/roadmap/02-collaboration.md
 
 ## Purpose
@@ -757,7 +757,11 @@ restricted command dispatch. API stability rules for the surfaces introduced her
 
 ### W2.7 Reactions
 
-- **Status:** not started
+- **Status:** implemented. Signed-in readers can toggle `+1`, `-1`, `laugh`, `hooray`, `confused`,
+  `heart`, `rocket` and `eyes` from the issue page. Append `/reactions` to an issue or nested comment
+  API path. GET lists counts and the viewer's selection. POST takes `{"emoji":"heart"}`.
+- **Evidence:** `TestIssueAndCommentReactionsAndTasks` exercises both targets, browser and REST.
+  `TestTaskAndReactionPermissions` checks concurrent toggles, wrong parents and deleted comments.
 - **Deliverable:** Emoji reactions from a fixed allowlist, with idempotent toggling, on issues and
   comments.
 - **Depends on:** W2.2, W2.3
@@ -767,7 +771,13 @@ restricted command dispatch. API stability rules for the surfaces introduced her
 
 ### W2.8 Task lists and progress
 
-- **Status:** not started
+- **Status:** implemented. The Markdown parser identifies checkboxes for the progress summary
+  and toggle buttons. Issue and comment API responses include `task_progress`. POST
+  `/tasks/{index}` under either resource with `{"version":1}` using the version read and a
+  zero-based task index. The edit service checks authorship or write access.
+- **Evidence:** `TestOnlyRenderedCheckboxesChange` checks code fences and source preservation.
+  `TestTaskAndReactionPermissions` and `TestIssueAndCommentReactionsAndTasks` cover authorization,
+  version conflicts, persisted progress and comment history.
 - **Deliverable:** Task lists in issue and comment bodies with a rendered progress summary and an
   endpoint that toggles a checkbox.
 - **Depends on:** W2.1, W2.2
@@ -777,7 +787,15 @@ restricted command dispatch. API stability rules for the surfaces introduced her
 
 ### W2.9 Issue transfer between repositories
 
-- **Status:** not started
+- **Status:** implemented. The issue form and POST `/issues/{number}/transfer` accept a named
+  destination (JSON `{"destination":"owner/repo"}`). The service requires source write and
+  destination read. Moving keeps the issue ID, comments and reactions, detaches source labels
+  and milestone, and records `issue.transferred` in the transaction.
+- Old browser and API addresses redirect directly to the current number. The browser shows a
+  moved notice. Readers must have access to both ends to see the destination.
+- **Evidence:** `TestTransferChecksBothRepositoriesAndRetiresNumber` covers permissions,
+  competing moves, numbering, metadata and audit. `TestIssueTransferRedirects` exercises
+  both transports, including a return move and a private destination.
 - **Deliverable:** Moving an issue to another repository, retaining a record so the old
   `/{owner}/{repo}/issues/{number}` address resolves to the new location with a moved notice, and the old
   number is never reused in the source repository.
@@ -906,7 +924,8 @@ restricted command dispatch. API stability rules for the surfaces introduced her
 > `reviews`, `review_threads`, `review_comments` — and
 > [urls-and-identifiers.md](../architecture/urls-and-identifiers.md) sections 2.4 and 3 for the routes and
 > API paths. **The migration ledger is the accurate record of what exists:** `0007_issues`, `0008_issue_comments`,
-> `0009_labels`, `0010_milestones`, `0011_issue_references`, `0012_issue_mentions_and_closing`.
+> `0009_labels`, `0010_milestones`, `0011_issue_references`, `0012_issue_mentions_and_closing`,
+> `0013_reactions_tasks_transfer`, `0014_issue_redirects`.
 
 ## Security notes
 

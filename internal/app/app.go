@@ -24,6 +24,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/platform/postgres"
 	"github.com/go-gitnest/GitNest/internal/platform/storage"
 	"github.com/go-gitnest/GitNest/internal/platform/systemd"
+	"github.com/go-gitnest/GitNest/internal/reactions"
 	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
 	"github.com/go-gitnest/GitNest/internal/transport/http/api"
@@ -135,6 +136,8 @@ func (a *App) Run(ctx context.Context) error {
 	// resolved — through the shared service, which checks the caller's access before it is known.
 	commentService := comments.NewService(repositories, comments.NewPostgresStore(db.DB)).WithReferences(refs)
 	api.RegisterComments(mux, accounts, accounts, repositories, commentService, issueService)
+	reactionService := reactions.NewService(repositories, reactions.NewPostgresStore(db.DB))
+	api.RegisterReactions(mux, accounts, accounts, repositories, reactionService, issueService, commentService)
 
 	// The label surface, built on the label service, which answers its own access questions through the
 	// same repository service the other transports call. It depends on the issue service because a
@@ -165,6 +168,7 @@ func (a *App) Run(ctx context.Context) error {
 	renderer = renderer.
 		WithIssues(issueService).
 		WithComments(commentService).
+		WithReactions(reactionService).
 		WithLabels(labelService).
 		WithMilestones(milestoneService).
 		WithReferences(refs).

@@ -51,6 +51,7 @@ func (f *fakeAccess) Require(_ context.Context, _ repository.Principal, _ string
 
 // fakeStore is an in-memory Store, with the numbering rule the database implements.
 type fakeStore struct {
+	TransferStore
 	timeline []TimelineRow
 	outgoing []references.Outgoing
 	issues   map[int64]Issue

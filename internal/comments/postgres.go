@@ -76,7 +76,7 @@ func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (Comment,
 		var id string
 		err := tx.QueryRowContext(ctx, `
 			INSERT INTO issue_comments (id, issue_id, author_id, body)
-			SELECT $1, id, $3, $4 FROM issues WHERE id = $2 AND repository_id = $5
+			SELECT $1, id, $3, $4 FROM issues WHERE id = $2 AND repository_id = $5 FOR SHARE
 			RETURNING id`,
 			input.ID, input.IssueID, nullableString(input.AuthorID), input.Body, input.RepositoryID).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -228,6 +228,9 @@ func (s *PostgresStore) List(ctx context.Context, query StoreList) (Page, error)
 func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (Comment, error) {
 	var updated Comment
 	err := s.change(ctx, audit.Event{}, func(tx *sql.Tx) error {
+		if err := lockCommentIssue(ctx, tx, input.RepositoryID, input.IssueID); err != nil {
+			return err
+		}
 		// The version guard is in the `WHERE` clause rather than in a read before it, so it cannot
 		// race the write it guards.
 		var id string
@@ -298,6 +301,17 @@ func (s *PostgresStore) explainMissingEdit(ctx context.Context, input StoreEdit)
 	return ErrConflict
 }
 
+// A transfer preserves comment IDs. Keep the parent in the repository
+// authorized by the service for the duration of the mutation.
+func lockCommentIssue(ctx context.Context, tx *sql.Tx, repoID, issueID string) error {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM issues WHERE repository_id=$1 AND id=$2 FOR SHARE`, repoID, issueID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}
+
 // Delete soft-deletes a comment, clearing its text and removing its history.
 //
 // **The body is cleared and the revisions are removed in the same transaction as the record**, which
@@ -306,6 +320,9 @@ func (s *PostgresStore) explainMissingEdit(ctx context.Context, input StoreEdit)
 // soft or audited" is satisfied by the row remaining while the content does not.
 func (s *PostgresStore) Delete(ctx context.Context, input StoreDelete) error {
 	return s.change(ctx, input.Event, func(tx *sql.Tx) error {
+		if err := lockCommentIssue(ctx, tx, input.RepositoryID, input.IssueID); err != nil {
+			return err
+		}
 		result, err := tx.ExecContext(ctx, `
 			UPDATE issue_comments
 			SET body = '', deleted_at = NOW(), deleted_by = $3, version = version + 1

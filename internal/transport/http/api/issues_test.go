@@ -23,6 +23,13 @@ import (
 // full stack is exercised in `internal/app`. A fake service is used here because a transport
 // test that also re-tested the domain would fail for reasons that have nothing to do with HTTP.
 
+func (f *fakeIssueService) Transfer(context.Context, issues.TransferInput) (issues.Transfer, error) {
+	return issues.Transfer{}, issues.ErrNotFound
+}
+func (f *fakeIssueService) Moved(context.Context, issues.GetInput) (issues.Transfer, error) {
+	return issues.Transfer{}, issues.ErrNotFound
+}
+
 // fakeIssueService records what it was asked and returns what a test configures.
 //
 // It enforces only the one rule that the transport itself is responsible for — that an

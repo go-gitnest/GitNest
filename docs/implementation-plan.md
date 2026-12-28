@@ -26,7 +26,7 @@ Every phase must leave the main branch buildable, and every change that alters c
 
 ## Current status
 
-**Phase 0 is in progress.** The module skeleton and the command entry point exist; every other workstream is not started, and no product capability exists yet. The implementation is built from these documents in the order below.
+**Phase 2 is in progress.** The active workstream statuses are in the collaboration roadmap.
 
 The plan is written so that the first phase produces a running, configurable, testable service with no product features, and each later phase adds one security boundary or one product area.
 
@@ -34,7 +34,7 @@ The plan is written so that the first phase produces a running, configurable, te
 | --- | --- | --- |
 | 0 Service foundation | **All workstreams implemented** | W0.1–W0.10 implemented. Exit criteria verified locally; the hosted CI run is the one item still unconfirmed |
 | 1 Identity and repository hosting | **Implemented** | W1.1–W1.8, W1.9a/b/c-1/c-2, W1.10a/b implemented (configuration, administrator bootstrap, accounts/sessions/invitations, the browser and API session surface, repository metadata and the shared permission service, bare repository storage and the bounded Git runner, clone and fetch, push with write-permission enforcement, the repository read API, the server-rendered read pages, the audit ledger and repository settings, the settings HTTP surface, the frontend build pipeline, the interactive shell with repository creation, and the settings surface with a CSRF token issued per document load). W1.9 and W1.10 were each split because their deliverables named more than one round can carry. The LFS object store and its batch API, the single-node backup and restore procedure, and the deployment skeleton with its operator documentation are implemented. **Every workstream W1.1 through W1.13 is implemented, and the read surfaces are now styled with the same token set as the interactive ones.** The phase stays "in progress" because its exit criteria depend on the gaps below, most sharply the missing personal access token. **Four gaps are open and need a maintainer decision:** no workstream delivers a personal access token, so a deployed instance cannot authenticate a pusher; the credential model is phase 4; a repository name or description change has no auditable type; and `GITNEST_SECRET_KEY` is not implemented, with the case for deferring it to its first consumer recorded in the roadmap | Accounts, sessions, invitations, repository metadata and permissions, storage, Git over HTTPS, browser, LFS, backup |
-| 2 Collaboration | **In progress** | W2.1, W2.2a–c, W2.3, W2.4a/b, and W2.5a implemented (the Markdown renderer with raw HTML disabled; the issue domain with gap-free per-repository numbering and the lifecycle rules; the issue API, read pages, and mutation forms; issue comments with an append-only edit history; labels with case-folded uniqueness and a grammar-validated colour; milestones with their own never-reused sequence, derived progress, and a calendar-date due date; issue templates read strictly from `.github/ISSUE_TEMPLATE` with a picker and a contact-link configuration). **W2.5b (assignees) is blocked on a product decision.** W2.6 partly implemented with access-checked mentions, issue links, timelines and closing intent. Notification delivery awaits W2.13. |
+| 2 Collaboration | **In progress** | W2.1, W2.2a–c, W2.3, W2.4a/b, and W2.5a implemented (the Markdown renderer with raw HTML disabled; the issue domain with gap-free per-repository numbering and the lifecycle rules; the issue API, read pages, and mutation forms; issue comments with an append-only edit history; labels with case-folded uniqueness and a grammar-validated colour; milestones with their own never-reused sequence, derived progress, and a calendar-date due date; issue templates read strictly from `.github/ISSUE_TEMPLATE` with a picker and a contact-link configuration). **W2.5b (assignees) is blocked on a product decision.** W2.6 partly implemented with access-checked mentions, issue links, timelines and closing intent. Notification delivery awaits W2.13. W2.7–W2.9 implemented with reactions, task progress and toggles, and audited issue transfers with access-checked redirects. |
 | 3 Pull requests | Not started | Compare, review, merge, merge queue |
 | 4 API and extensibility | Not started | REST, GraphQL, tokens, OAuth apps, GitHub Apps, webhooks |
 | 5 Actions | Not started | Workflows, runners, secrets, artifacts, caches |
@@ -161,6 +161,12 @@ Do not start organizations, issues, or pull requests until these checks pass. Gi
 
 **Detail:** [roadmap/02-collaboration.md](roadmap/02-collaboration.md)
 
+| Workstream | Status |
+| --- | --- |
+| W2.7 Issue and comment reactions | Implemented |
+| W2.8 Task lists, progress and checkbox toggles | Implemented |
+| W2.9 Issue transfer and number redirects | Implemented |
+
 **Exit criteria:** A team can grant repository access through organization membership and teams, file and discuss an issue with labels and milestones, clone and push through both HTTPS and SSH, receive an in-app notification for activity relevant to them, and see who made each change in an audit trail.
 
 ## Phase 3: pull requests
@@ -261,7 +267,7 @@ Work inside a phase may proceed in parallel once its contracts are stable. For e
 
 Phase 0 and phase 1 are complete. The phase-0 list that stood here is kept only as the record of the order those workstreams were built in.
 
-Phase 1 is complete and its exit criteria are met. Phase 2 is under way. W2.6 records links and eligible mentions, serves both timelines and provides an audited closing path. W2.13 owns notification delivery and W3.18 owns the merge trigger. The next unblocked work is **W2.7 (reactions)**.
+Phase 1 is complete and its exit criteria are met. Phase 2 is under way. W2.6 records links and eligible mentions, serves both timelines and provides an audited closing path. W2.13 owns notification delivery and W3.18 owns the merge trigger. W2.7–W2.9 are implemented. The next unblocked work is **W2.10 (organizations, membership and repository ownership)**.
 
 **One workstream is blocked on a decision rather than on work: W2.5b (assignees).** The parity line is `Multiple assignees limited to users with current read access`, and three things the documents do not answer each change what a page shows and what an audit record must say:
 

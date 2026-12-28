@@ -8,6 +8,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
+	"github.com/go-gitnest/GitNest/internal/tasks"
 	"github.com/google/uuid"
 )
 
@@ -55,6 +56,7 @@ type AccessService interface {
 // Store persists issues. It is the seam a fake implements, so the rules above are testable
 // without a database.
 type Store interface {
+	TransferStore
 	// Create allocates a number and stores the issue, writing the record it is given in the
 	// same transaction as the insert.
 	Create(ctx context.Context, input StoreCreate) (Issue, error)
@@ -317,6 +319,8 @@ type EditInput struct {
 	// empty value": a body may legitimately be cleared, and a title may not be absent.
 	Title *string
 	Body  *string
+	// ToggleTask edits just one Markdown checkbox at the supplied version.
+	ToggleTask *int
 	// ExpectedVersion is the version the caller read. It is required, because an edit that
 	// does not state what it read cannot detect a concurrent change.
 	ExpectedVersion int
@@ -331,7 +335,7 @@ type EditInput struct {
 // The author may edit their own issue; anybody else needs repository write. The version
 // check makes a concurrent edit a conflict rather than an overwrite.
 func (s *Service) Edit(ctx context.Context, input EditInput) (Issue, error) {
-	if input.Title == nil && input.Body == nil {
+	if input.Title == nil && input.Body == nil && input.ToggleTask == nil {
 		return Issue{}, ErrNoChange
 	}
 	if input.ExpectedVersion < 1 {
@@ -343,6 +347,16 @@ func (s *Service) Edit(ctx context.Context, input EditInput) (Issue, error) {
 		return Issue{}, err
 	}
 
+	if input.ToggleTask != nil {
+		if issue.Version != input.ExpectedVersion {
+			return Issue{}, ErrConflict
+		}
+		body, _, err := tasks.Toggle(issue.Body, *input.ToggleTask)
+		if err != nil {
+			return Issue{}, err
+		}
+		input.Body = &body
+	}
 	title := issue.Title
 	if input.Title != nil {
 		validated, err := ValidateTitle(*input.Title)
