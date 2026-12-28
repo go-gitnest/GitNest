@@ -22,6 +22,17 @@ the notification inbox and threads, mute, and email delivery through a durable o
 and activity events. SSH Git transport with key registration, fingerprints, revocation, and
 restricted command dispatch. API stability rules for the surfaces introduced here.
 
+## Sequencing and release milestone
+
+Phase 2 is the first phase that makes GitNest usable by a team rather than a single
+developer, so it is also the first public release point. When this phase's exit criteria
+are met, cut **v0.1.0** and publish a quick-start deployment path (single-node Docker
+Compose: one `gitnest` container plus PostgreSQL, first-run administrator bootstrap, and
+a smoke check) alongside it. The quick start is part of the release, not a later
+operations concern: a self-hosted product is judged first on whether a new operator can
+get it running. Later phases add features to a released product; they do not gate the
+first release.
+
 ## Workstreams
 
 ### W2.1 Markdown rendering with raw HTML disabled

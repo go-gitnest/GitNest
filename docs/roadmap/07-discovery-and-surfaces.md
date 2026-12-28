@@ -14,6 +14,16 @@ components only when a workstream genuinely needs them, and every such component
 defined degraded mode. All discovery surfaces must respect the visibility rules already
 enforced by the repository permission service.
 
+## Sequencing
+
+Basic search does not wait for the rest of this phase. **W7.1–W7.3** (search interface
+with SQL fallback, repository and commit search, and code search) are scheduled
+immediately after phase 4 (API and extensibility), because finding code is a daily need
+on any instance with more than a handful of repositories. The remaining workstreams —
+qualifier search, the indexing pipeline, topics, social signals, wiki, Pages,
+Discussions, Projects, insights, and profiles — stay in phase 7 order. Workstream
+numbering is unchanged; only the scheduling of W7.1–W7.3 moves earlier.
+
 ## Scope
 
 Search across repositories, code, issues and pull requests, commits, users, and topics, with
@@ -28,6 +38,7 @@ and dependency graph. User and organization profile pages.
 
 ### W7.1 Search interface and SQL fallback
 
+- **Scheduling:** Immediately after phase 4, ahead of the rest of phase 7 (see Sequencing above).
 - **Deliverable:** A search port with a query model (terms, qualifiers, sort, cursor
   pagination, scope) and a PostgreSQL implementation built on `tsvector` columns and
   generated indexes. The index implementation is selectable by configuration; the SQL path
@@ -53,6 +64,8 @@ and dependency graph. User and organization profile pages.
 
 ### W7.3 Code search
 
+- **Scheduling:** With W7.1–W7.2, immediately after phase 4; this is the basic code search
+  surface, and qualifier-rich search (W7.4) and the indexing pipeline (W7.5) remain phase 7.
 - **Deliverable:** Code search over the default branch (and optionally an explicitly selected
   branch) using indexed path and content terms, with language detection, path filtering, and
   result snippets that show the matching line with surrounding context.

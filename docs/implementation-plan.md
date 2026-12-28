@@ -74,14 +74,16 @@ Estimates are continuous focused work by one implementer including tests and doc
 | 2 | Issues, organizations, teams, notifications, SSH | [02](roadmap/02-collaboration.md) | 45–65 h |
 | 3 | Pull requests, review, merge | [03](roadmap/03-pull-requests.md) | 30–45 h |
 | 4 | REST, GraphQL, tokens, OAuth and GitHub Apps, webhooks | [04](roadmap/04-api-and-extensibility.md) | 60–90 h |
-| 5 | Actions | [05](roadmap/05-actions.md) | 120–200 h |
-| 6 | Packages and releases | [06](roadmap/06-packages-and-releases.md) | 70–120 h |
-| 7 | Discovery and content surfaces | [07](roadmap/07-discovery-and-surfaces.md) | 80–130 h |
+| 5 | Actions (minimal version first; matrix and caches later) | [05](roadmap/05-actions.md) | 120–200 h |
+| 6 | Releases first, then packages | [06](roadmap/06-packages-and-releases.md) | 70–120 h |
+| 7 | Discovery and content surfaces (basic code search pulled forward to just after phase 4) | [07](roadmap/07-discovery-and-surfaces.md) | 80–130 h |
 | 8 | Governance and enterprise | [08](roadmap/08-governance-and-enterprise.md) | 120–200 h |
-| 9 | Cloud development | [09](roadmap/09-cloud-development.md) | 250–450 h |
-| 10 | Operations and scale | [10](roadmap/10-operations-and-scale.md) | 70–120 h |
+| 9 | Cloud development (long-term vision) | [09](roadmap/09-cloud-development.md) | 250–450 h |
+| 10 | Operations and scale (long-term vision) | [10](roadmap/10-operations-and-scale.md) | 70–120 h |
 
 Total for the full parity surface: roughly 905–1510 hours of focused work, before rework. The largest single item by far is phase 9: a Codespaces-class subsystem is an orchestration product in its own right and needs its own isolation, scheduling, storage, and lifecycle design.
+
+Sequencing notes (phase numbers are unchanged): phase 2 ends with a **v0.1.0 release and a quick-start deployment path**, so a self-hoster can run the instance before the later phases land. Phase 4 (API and webhooks) follows phase 3 directly, because external integration builds on the pull-request surface. Basic code search is pulled forward from phase 7 to just after phase 4; the rest of discovery stays in phase 7. Phase 5 ships a minimal Actions first — run a workflow, stream logs, report status checks — with matrix builds and caches afterwards. Phase 6 splits releases (first, small) from packages (later). Phases 9 and 10 are long-term vision and do not occupy near-term scheduling.
 
 ## Phase 0: service foundation
 
@@ -167,7 +169,7 @@ Do not start organizations, issues, or pull requests until these checks pass. Gi
 | W2.8 Task lists, progress and checkbox toggles | Implemented |
 | W2.9 Issue transfer and number redirects | Implemented |
 
-**Exit criteria:** A team can grant repository access through organization membership and teams, file and discuss an issue with labels and milestones, clone and push through both HTTPS and SSH, receive an in-app notification for activity relevant to them, and see who made each change in an audit trail.
+**Exit criteria:** A team can grant repository access through organization membership and teams, file and discuss an issue with labels and milestones, clone and push through both HTTPS and SSH, receive an in-app notification for activity relevant to them, and see who made each change in an audit trail. Phase 2 closes with a **v0.1.0 release and a quick-start deployment path** (one documented command from a clean machine to a running instance), rather than waiting for the later phases.
 
 ## Phase 3: pull requests
 
@@ -179,7 +181,7 @@ Do not start organizations, issues, or pull requests until these checks pass. Gi
 
 ## Phase 4: API and extensibility
 
-**Purpose:** Make the platform drivable and extensible by external software, with GitHub-compatible contracts.
+**Purpose:** Make the platform drivable and extensible by external software, with GitHub-compatible contracts. Phase 4 follows phase 3 directly: the API and webhook surface is what external integration builds on once pull requests exist.
 
 **Detail:** [roadmap/04-api-and-extensibility.md](roadmap/04-api-and-extensibility.md)
 
@@ -187,23 +189,25 @@ Do not start organizations, issues, or pull requests until these checks pass. Gi
 
 ## Phase 5: Actions
 
-**Purpose:** Run CI/CD for user repositories without ever trusting user code with platform credentials.
+**Purpose:** Run CI/CD for user repositories without ever trusting user code with platform credentials. Phase 5 ships in two steps: a minimal version first, then the full surface.
 
 **Detail:** [roadmap/05-actions.md](roadmap/05-actions.md)
 
-**Exit criteria:** A repository with a checked-in workflow runs on push and on pull request, reports job and step status back to the pull request, uploads and downloads artifacts, restores a cache, reads secrets without leaking them into logs, runs a matrix, honours concurrency groups, and can be cancelled and rerun. Untrusted jobs run outside the web process, with a scoped token, resource limits, and deterministic cleanup.
+**Minimal version first:** A repository with a checked-in workflow runs on push and on pull request, streams job and step logs, and reports status checks back to the pull request. Untrusted jobs run outside the web process, with a scoped token, resource limits, and deterministic cleanup.
 
-## Phase 6: packages and releases
+**Exit criteria (full phase):** The minimal version, plus artifacts, secrets without leaking them into logs, concurrency groups, cancel and rerun. Matrix builds and caches come last, after the minimal version is proven.
 
-**Purpose:** Host release artifacts and package registries.
+## Phase 6: releases first, then packages
+
+**Purpose:** Host release artifacts and package registries. Releases land first — small and immediately useful — and package registries follow.
 
 **Detail:** [roadmap/06-packages-and-releases.md](roadmap/06-packages-and-releases.md)
 
-**Exit criteria:** A repository can publish and consume a container image and at least an npm package with authenticated access control, releases carry assets with retention limits, and package permissions follow repository permissions.
+**Exit criteria:** Releases carry assets with retention limits. Afterwards, a repository can publish and consume a container image and at least an npm package with authenticated access control, and package permissions follow repository permissions.
 
 ## Phase 7: discovery and content surfaces
 
-**Purpose:** Make content findable and host the surfaces teams expect: search, wiki, pages, discussions, projects, insights.
+**Purpose:** Make content findable and host the surfaces teams expect: search, wiki, pages, discussions, projects, insights. Basic code search is pulled forward to just after phase 4 — finding code is a daily need, not a discovery extra — while the rest of this phase keeps its place.
 
 **Detail:** [roadmap/07-discovery-and-surfaces.md](roadmap/07-discovery-and-surfaces.md)
 
@@ -217,17 +221,17 @@ Do not start organizations, issues, or pull requests until these checks pass. Gi
 
 **Exit criteria:** Branch protection and rulesets block disallowed pushes, required status checks gate merges, CODEOWNERS requests the right reviewers, two-factor authentication can be enforced organization-wide, SAML SSO and SCIM provisioning work against a test identity provider, and the audit log records every consequential change. Advanced Security products remain out of scope.
 
-## Phase 9: cloud development
+## Phase 9: cloud development (long-term vision)
 
-**Purpose:** Provide hosted development environments, replacing both Codespaces and Gist-style scratch spaces.
+**Purpose:** Provide hosted development environments, replacing both Codespaces and Gist-style scratch spaces. This is long-term vision — effectively a second product — and does not occupy near-term scheduling.
 
 **Detail:** [roadmap/09-cloud-development.md](roadmap/09-cloud-development.md)
 
 **Exit criteria:** A user can start a workspace from a repository or a blank scratch space, get a browser IDE and terminal authenticated by their GitNest identity, reach a forwarded port over an access-controlled preview URL, stop and resume with a persistent volume, and have the workspace reaped when idle. Workspaces cannot reach GitNest's database or another tenant's data, and quotas are enforced.
 
-## Phase 10: operations and scale
+## Phase 10: operations and scale (long-term vision)
 
-**Purpose:** Make installation, upgrade, troubleshooting, and recovery practical beyond a single small node.
+**Purpose:** Make installation, upgrade, troubleshooting, and recovery practical beyond a single small node. Multi-node scale is long-term vision and does not occupy near-term scheduling; the single-node install and upgrade path is covered earlier, starting with the v0.1.0 quick start after phase 2.
 
 **Detail:** [roadmap/10-operations-and-scale.md](roadmap/10-operations-and-scale.md)
 
@@ -251,14 +255,16 @@ Phase 0: configuration, PostgreSQL, migrations, health, logging, shutdown, CI   
   -> W1.12 backup and restore drill
   -> W1.13 deployment skeleton and operator documentation
   -> phase 2 issues, organizations, teams, notifications, SSH
+  -> v0.1.0 release + quick-start deployment
   -> phase 3 pull requests, review, merge
-  -> phase 4 REST, GraphQL, tokens, OAuth apps, GitHub Apps, webhooks
-  -> phase 5 Actions            (needs 1.6 storage, 3 checks reporting, 4 tokens)
-  -> phase 6 packages, releases (needs 4 registry auth)
-  -> phase 7 search, wiki, pages, discussions, projects
+  -> phase 4 REST, GraphQL, tokens, OAuth apps, GitHub Apps, webhooks (directly after phase 3)
+  -> basic code search (pulled forward from phase 7)
+  -> phase 5 Actions, minimal first: run workflow, logs, status checks (needs 1.6 storage, 3 checks reporting, 4 tokens); matrix and caches later
+  -> phase 6 releases first, then packages (needs 4 registry auth)
+  -> phase 7 discovery, wiki, pages, discussions, projects
   -> phase 8 governance, SSO, audit
-  -> phase 9 cloud development  (needs 1.6 storage, 5 isolation primitives, 8 identity policy)
-  -> phase 10 operations and scale
+  -> phase 9 cloud development  (long-term vision; needs 1.6 storage, 5 isolation primitives, 8 identity policy)
+  -> phase 10 operations and scale (long-term vision)
 ```
 
 Work inside a phase may proceed in parallel once its contracts are stable. For example, documentation can be drafted alongside implementation, and the operator console surfaces for a capability can land in the same change as the capability. Authorization, Git storage, and transport work must keep the order above, because each builds on the previous security boundary.

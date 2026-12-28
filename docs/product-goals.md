@@ -31,16 +31,16 @@ These are decided non-goals. They must not appear as workstreams in the roadmap.
 | Excluded | Reason |
 | --- | --- |
 | Mobile application | Out of scope by decision; the API and web UI are the supported clients |
-| GitHub Codespaces itself | Superseded by GitNest's own cloud-development subsystem (phase 9) |
+| GitHub Codespaces itself | Superseded by GitNest's own cloud-development subsystem (phase 9, long-term vision) |
 | Advanced Security: code scanning / CodeQL, secret scanning, Dependabot alerts and security updates | Out of scope by decision |
 | Security advisories and the vulnerability database | Adjacent to Advanced Security, which is excluded; no advisory workflow is planned |
-| Gist | Superseded by cloud-development scratch spaces (phase 9) |
+| Gist | Superseded by cloud-development scratch spaces (phase 9, long-term vision) |
 | Sponsors, payments, billing, marketplace payouts | GitNest is not a billing platform |
 | Copilot and AI code features | Out of scope by decision |
 | Advertising, activity feed as a social product | Not part of a self-hosted forge |
 | Federation between instances | No interoperable contract exists to target |
 | Kubernetes operators, Helm charts, and managed cloud offerings | The supported deployment is a binary, a container image, and a system service; optional infrastructure must not require an orchestrator |
-| Cross-region active-active replication | A single instance with a coordinated backup is the supported availability model; multi-node scaling is phase 10 |
+| Cross-region active-active replication | A single instance with a coordinated backup is the supported availability model; multi-node scaling is phase 10 (long-term vision) |
 | Management consoles beyond the operator console defined in [architecture/administration.md](architecture/administration.md) | The operator console covers instance administration |
 
 The exclusions are mirrored line by line in [parity-checklist.md](parity-checklist.md), which is where the unticked remainder of the parity surface stays visible. Moving a capability into or out of this table is a product decision and is recorded here first.
@@ -66,14 +66,14 @@ The parity inventory, grouped by the phase that delivers it. Each area has a roa
 | Issues, organizations, teams, notifications, SSH transport | 2 | [02-collaboration.md](roadmap/02-collaboration.md) |
 | Pull requests, review, merge | 3 | [03-pull-requests.md](roadmap/03-pull-requests.md) |
 | REST, GraphQL, tokens, OAuth and GitHub Apps, webhooks | 4 | [04-api-and-extensibility.md](roadmap/04-api-and-extensibility.md) |
-| Actions: workflows, runners, secrets, artifacts, caches | 5 | [05-actions.md](roadmap/05-actions.md) |
-| Packages and releases | 6 | [06-packages-and-releases.md](roadmap/06-packages-and-releases.md) |
-| Search, topics, stars, wiki, pages, discussions, projects, insights | 7 | [07-discovery-and-surfaces.md](roadmap/07-discovery-and-surfaces.md) |
+| Actions: workflows, runners, secrets, artifacts, caches (minimal version first; matrix and caches later) | 5 | [05-actions.md](roadmap/05-actions.md) |
+| Releases first, then packages | 6 | [06-packages-and-releases.md](roadmap/06-packages-and-releases.md) |
+| Search, topics, stars, wiki, pages, discussions, projects, insights (basic code search pulled forward to just after phase 4) | 7 | [07-discovery-and-surfaces.md](roadmap/07-discovery-and-surfaces.md) |
 | Branch protection, rulesets, 2FA, SSO/SAML, SCIM, LDAP, audit, moderation | 8 | [08-governance-and-enterprise.md](roadmap/08-governance-and-enterprise.md) |
-| Cloud development workspaces (Codespaces replacement) | 9 | [09-cloud-development.md](roadmap/09-cloud-development.md) |
-| Multi-node, object storage, search service, observability, upgrades | 10 | [10-operations-and-scale.md](roadmap/10-operations-and-scale.md) |
+| Cloud development workspaces (Codespaces replacement) — long-term vision | 9 | [09-cloud-development.md](roadmap/09-cloud-development.md) |
+| Multi-node, object storage, search service, observability, upgrades — long-term vision | 10 | [10-operations-and-scale.md](roadmap/10-operations-and-scale.md) |
 
-The ordering is a dependency order, not a priority ranking. Later phases depend on the authorization, storage, and API contracts established earlier; see [implementation-plan.md](implementation-plan.md).
+The ordering is a dependency order, not a priority ranking. Later phases depend on the authorization, storage, and API contracts established earlier; see [implementation-plan.md](implementation-plan.md). Phase numbers are unchanged by the sequencing adjustments: phase 2 closes with a v0.1.0 release and a quick-start deployment path, phase 4 (API and webhooks) follows phase 3 directly, and phases 9 and 10 are long-term vision that does not occupy near-term scheduling.
 
 ## Product rules
 

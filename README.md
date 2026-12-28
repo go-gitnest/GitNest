@@ -2,7 +2,7 @@
 
 GitNest is an open-source, self-hosted Git forge built for feature parity with GitHub. The target is one installable instance that covers repositories, issues, pull requests, review, CI, packages, releases, search, administration, and hosted development workspaces.
 
-> **Status: phase 0 complete, phase 1 in progress.** The service foundation is in place and the first product feature has landed. These commands work today:
+> **Status: phases 0–1 complete, phase 2 in progress.** Repository hosting and collaboration features are landing workstream by workstream. These commands work today:
 >
 > | Command | State |
 > | --- | --- |
@@ -273,4 +273,4 @@ CONTRIBUTING.md              How to pick up work, conventions, the non-negotiabl
 
 See [docs/architecture.md](docs/architecture.md) for the intended architecture and longer-term plan.
 
-The product scope and release goals are in [docs/product-goals.md](docs/product-goals.md). Work is staged in [docs/implementation-plan.md](docs/implementation-plan.md), with per-phase detail under [docs/roadmap/](docs/roadmap).
+The product scope and release goals are in [docs/product-goals.md](docs/product-goals.md). Work is staged in [docs/implementation-plan.md](docs/implementation-plan.md), with per-phase detail under [docs/roadmap/](docs/roadmap). Near-term sequencing: phase 2 closes with a v0.1.0 release and a quick-start deployment path, pull requests (phase 3) are followed directly by the API and webhooks (phase 4) and basic code search, Actions (phase 5) ships a minimal version before matrix builds and caches, and releases land before packages (phase 6). Cloud development (phase 9) and multi-node scale (phase 10) are long-term vision.

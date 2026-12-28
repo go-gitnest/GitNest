@@ -318,3 +318,7 @@ is proven.
   restart, and refuse stale bases.
 - The `/api/v1` pull-request contract is documented, covered by response-shape tests, and
   consistent with the Phase 2 error and pagination rules.
+
+Phase 4 (API and extensibility — public REST contract, OAuth/GitHub Apps, and webhooks)
+follows this phase directly, so integrations can build on the pull-request workflow as
+soon as it exists.

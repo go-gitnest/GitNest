@@ -15,6 +15,16 @@ Releases turn a Git tag into a downloadable artifact with human notes, and packa
 - Cross-cutting package concerns: authentication, permissions, visibility, retention and cleanup policies, quotas, usage accounting, audit events, and storage layout.
 - Phase 5 supplies the workflow that publishes packages; this phase supplies the endpoints those workflows publish to.
 
+## Sequencing: releases first, packages later
+
+The two halves of this phase ship separately. **Releases come first** (W6.1–W6.3: release
+model and notes, generated notes, and assets): they are small, self-contained, and useful
+to every repository that tags versions. **Package registries follow** (W6.4 onwards: the
+registry abstraction, the container registry, and the language registries, with their
+permissions, retention, and quota work). Nothing in the releases slice depends on the
+package abstraction, and the package slice is scheduled only once releases are in use.
+Workstream numbering is unchanged.
+
 ## Workstreams
 
 ### W6.1 Release model, tags, and notes
