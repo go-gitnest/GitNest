@@ -12,6 +12,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/issues"
 	"github.com/go-gitnest/GitNest/internal/labels"
 	"github.com/go-gitnest/GitNest/internal/milestones"
+	"github.com/go-gitnest/GitNest/internal/organizations"
 	"github.com/go-gitnest/GitNest/internal/reactions"
 	"github.com/go-gitnest/GitNest/internal/repository"
 	"github.com/go-gitnest/GitNest/internal/tasks"
@@ -250,6 +251,21 @@ func statusFor(err error) (int, string) {
 		errors.Is(err, milestones.ErrInvalidDueDate), errors.Is(err, milestones.ErrInvalidState),
 		errors.Is(err, milestones.ErrNoChange), errors.Is(err, milestones.ErrAlreadyInState):
 		return http.StatusUnprocessableEntity, err.Error()
+
+	case errors.Is(err, organizations.ErrNotFound):
+		return http.StatusNotFound, "not found"
+	case errors.Is(err, organizations.ErrAnonymous):
+		return http.StatusUnauthorized, err.Error()
+	case errors.Is(err, organizations.ErrForbidden):
+		return http.StatusForbidden, err.Error()
+	case errors.Is(err, organizations.ErrLastOwner):
+		return http.StatusConflict, err.Error()
+	case errors.Is(err, organizations.ErrLoginTaken):
+		return http.StatusConflict, err.Error()
+	case errors.Is(err, organizations.ErrInvalidRole), errors.Is(err, organizations.ErrMemberNotFound):
+		return http.StatusUnprocessableEntity, err.Error()
+	case errors.Is(err, organizations.ErrMemberExists):
+		return http.StatusConflict, err.Error()
 	}
 	return 0, ""
 }

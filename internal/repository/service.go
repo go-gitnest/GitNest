@@ -21,13 +21,20 @@ const (
 
 // Service is the single authority on repository access.
 type Service struct {
-	store Store
-	now   func() time.Time
+	store              Store
+	now                func() time.Time
+	organizationAccess OrganizationAccess
 }
 
 // NewService wires the service to its storage.
 func NewService(store Store) *Service {
 	return &Service{store: store, now: time.Now}
+}
+
+// WithOrganizationAccess wires the membership authority for organization-owned repositories.
+func (s *Service) WithOrganizationAccess(access OrganizationAccess) *Service {
+	s.organizationAccess = access
+	return s
 }
 
 // Create creates a repository owned by the actor's own account.
@@ -39,15 +46,28 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Repository, er
 	if input.Actor.IsAnonymous() {
 		return Repository{}, ErrAnonymous
 	}
-	if input.OwnerID == "" {
+	if input.OwnerID == "" && input.OrganizationID == "" {
 		return Repository{}, errors.New("a repository needs an owner")
 	}
 	// Only the account itself may create a repository in its own namespace.
 	// An instance administrator is not exempt: creating a repository is not an
 	// oversight action, and lending the operator's name to a tenant's
 	// repository would make the owner field untrue.
-	if input.Actor.UserID != input.OwnerID {
-		return Repository{}, ErrForbidden
+	if input.OrganizationID == "" {
+		if input.Actor.UserID != input.OwnerID {
+			return Repository{}, ErrForbidden
+		}
+	} else {
+		if s.organizationAccess == nil {
+			return Repository{}, ErrForbidden
+		}
+		level, member, err := s.organizationAccess.RepositoryLevel(ctx, input.OrganizationID, input.Actor.UserID)
+		if err != nil {
+			return Repository{}, err
+		}
+		if !member || !level.Allows(LevelOwner) {
+			return Repository{}, ErrForbidden
+		}
 	}
 
 	name := strings.TrimSpace(input.Name)
@@ -73,12 +93,13 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Repository, er
 	}
 
 	return s.store.Create(ctx, New{
-		ID:          id,
-		OwnerID:     input.OwnerID,
-		Name:        name,
-		NameFolded:  FoldName(name),
-		Description: description,
-		Visibility:  visibility,
+		ID:             id,
+		OwnerID:        input.OwnerID,
+		OrganizationID: input.OrganizationID,
+		Name:           name,
+		NameFolded:     FoldName(name),
+		Description:    description,
+		Visibility:     visibility,
 		// The storage identifier is generated once, here, and never changes:
 		// rename and transfer leave the bytes where they are.
 		StorageID: newID(),
@@ -116,6 +137,23 @@ func (s *Service) Resolve(ctx context.Context, viewer Principal, ownerID, name s
 		return Repository{}, LevelNone, ErrNotFound
 	}
 	found, err := s.store.FindByOwnerAndFoldedName(ctx, ownerID, FoldName(name))
+	if err != nil {
+		return Repository{}, LevelNone, err
+	}
+	return s.decide(ctx, viewer, found)
+}
+
+// ResolveOrganization resolves an organization-owned repository and applies
+// the same permission decision as Resolve.
+func (s *Service) ResolveOrganization(ctx context.Context, viewer Principal, organizationID, name string) (Repository, Level, error) {
+	if organizationID == "" || name == "" {
+		return Repository{}, LevelNone, ErrNotFound
+	}
+	store, ok := s.store.(OrganizationStore)
+	if !ok {
+		return Repository{}, LevelNone, ErrNotFound
+	}
+	found, err := store.FindByOrganizationAndFoldedName(ctx, organizationID, FoldName(name))
 	if err != nil {
 		return Repository{}, LevelNone, err
 	}
@@ -177,6 +215,11 @@ func (s *Service) Require(ctx context.Context, viewer Principal, repoID string, 
 // do this" from the same call, so the two cannot disagree.
 func (s *Service) ResolveAndRequire(ctx context.Context, viewer Principal, ownerID, name string, required Level) (Repository, Level, error) {
 	found, level, err := s.Resolve(ctx, viewer, ownerID, name)
+	if errors.Is(err, ErrNotFound) {
+		if orgFound, orgLevel, orgErr := s.ResolveOrganization(ctx, viewer, ownerID, name); orgErr == nil {
+			found, level, err = orgFound, orgLevel, nil
+		}
+	}
 	if err != nil {
 		return Repository{}, LevelNone, err
 	}
@@ -244,8 +287,20 @@ func (s *Service) levelFor(ctx context.Context, viewer Principal, found Reposito
 		}
 		return LevelNone, nil
 	}
-	if found.OwnerID == viewer.UserID {
+	if found.OrganizationID == "" && found.OwnerID == viewer.UserID {
 		return LevelOwner, nil
+	}
+	if found.OrganizationID != "" && s.organizationAccess != nil {
+		level, member, err := s.organizationAccess.RepositoryLevel(ctx, found.OrganizationID, viewer.UserID)
+		if err != nil {
+			return LevelNone, err
+		}
+		if member && level.Allows(LevelRead) {
+			if level > LevelRead {
+				return level, nil
+			}
+			return LevelRead, nil
+		}
 	}
 
 	role, granted, err := s.store.RoleFor(ctx, found.ID, viewer.UserID)

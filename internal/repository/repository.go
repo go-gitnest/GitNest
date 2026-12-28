@@ -121,12 +121,16 @@ func (p Principal) IsAnonymous() bool {
 // service for a specific principal, so a repository value cannot be reused
 // across callers with a stale grant attached.
 type Repository struct {
-	ID            string
-	OwnerID       string
-	Name          string
-	Description   string
-	Visibility    Visibility
-	DefaultBranch string
+	ID      string
+	OwnerID string
+	// OrganizationID is set for an organization-owned repository. OwnerID is
+	// retained as the creating account for compatibility with existing rows and
+	// audit attribution, but it never grants access when this field is set.
+	OrganizationID string
+	Name           string
+	Description    string
+	Visibility     Visibility
+	DefaultBranch  string
 	// StorageID addresses the repository's bytes. It is immutable: a rename and
 	// a transfer both leave it unchanged, which is why the storage location
 	// does not move when the name does.
@@ -141,23 +145,25 @@ type Repository struct {
 
 // New is a repository prepared for insertion.
 type New struct {
-	ID          string
-	OwnerID     string
-	Name        string
-	NameFolded  string
-	Description string
-	Visibility  Visibility
-	StorageID   string
+	ID             string
+	OwnerID        string
+	OrganizationID string
+	Name           string
+	NameFolded     string
+	Description    string
+	Visibility     Visibility
+	StorageID      string
 }
 
 // CreateInput is a caller's request to create a repository, before validation.
 type CreateInput struct {
-	Actor       Principal
-	OwnerID     string
-	Name        string
-	Description string
-	Visibility  Visibility
-	Request     audit.RequestContext
+	Actor          Principal
+	OwnerID        string
+	OrganizationID string
+	Name           string
+	Description    string
+	Visibility     Visibility
+	Request        audit.RequestContext
 }
 
 // RenameInput is a caller's request to rename a repository.
@@ -240,6 +246,11 @@ type ListQuery struct {
 	// OwnerID, when set, restricts the list to one owner's repositories. The
 	// visibility filter still applies.
 	OwnerID string
+	// OrganizationID, when set, restricts the list to one organization.
+	OrganizationID string
+	// Visibility and NameQuery are optional organization-list filters.
+	Visibility Visibility
+	NameQuery  string
 	// Limit is the page size. The service asks the store for one row more than
 	// this, so it can report whether another page exists without ever computing
 	// a total.
@@ -344,4 +355,18 @@ type Store interface {
 
 	// Collaborators lists a repository's direct grants.
 	Collaborators(ctx context.Context, repoID string) ([]Collaborator, error)
+}
+
+// OrganizationAccess is the optional membership authority used for
+// organization-owned repositories. It is deliberately an interface here so
+// repository remains independent from the organization package.
+type OrganizationAccess interface {
+	RepositoryLevel(ctx context.Context, organizationID, userID string) (Level, bool, error)
+}
+
+// OrganizationStore is implemented by stores that understand organization
+// ownership. Keeping it optional preserves the phase-1 store contract and its
+// lightweight fakes.
+type OrganizationStore interface {
+	FindByOrganizationAndFoldedName(ctx context.Context, organizationID, nameFolded string) (Repository, error)
 }

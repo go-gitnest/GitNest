@@ -110,7 +110,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 
 - [x] Owner, admin, write, and read repository levels — P1
 - [x] Direct collaborators at each level — P1
-- [ ] Organization membership granting repository access — P2
+- [x] Organization membership granting repository access — P2
 - [ ] Team-to-repository grants with a role — P2
 - [ ] Nested team inheritance with a cycle guard — P2
 - [ ] Outside collaborator grants confined to granted repositories — P2
@@ -513,14 +513,14 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 
 ### Organizations (P2)
 
-- [ ] Create an organization — P2
-- [ ] Organization profile with avatar, display name, bio, location, and links — P2
-- [ ] Organization member list with search — P2
-- [ ] Organization roles: owner and member — P2
-- [ ] Change a member's role, refusing to leave an organization with zero owners — P2
-- [ ] Remove a member, revoking organization-derived repository access — P2
-- [ ] Organization-owned repositories — P2
-- [ ] Organization repository list with filters — P2
+- [x] Create an organization — P2
+- [x] Organization profile with avatar, display name, bio, location, and links — P2
+- [x] Organization member list with search — P2
+- [x] Organization roles: owner and member — P2
+- [x] Change a member's role, refusing to leave an organization with zero owners — P2
+- [x] Remove a member, revoking organization-derived repository access — P2
+- [x] Organization-owned repositories — P2
+- [x] Organization repository list with filters — P2
 - [ ] Organization projects — P7
 - [ ] Organization packages list — P6
 - [ ] Organization profile page listing visible teams — P7

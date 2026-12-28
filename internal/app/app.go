@@ -20,6 +20,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/issues"
 	"github.com/go-gitnest/GitNest/internal/labels"
 	"github.com/go-gitnest/GitNest/internal/milestones"
+	"github.com/go-gitnest/GitNest/internal/organizations"
 	platformgit "github.com/go-gitnest/GitNest/internal/platform/git"
 	"github.com/go-gitnest/GitNest/internal/platform/postgres"
 	"github.com/go-gitnest/GitNest/internal/platform/storage"
@@ -84,7 +85,9 @@ func (a *App) Run(ctx context.Context) error {
 	//
 	// The scratch area is cleared before anything serves, so data left by a
 	// process that died mid-operation cannot outlive the restart.
-	repositories := repository.NewService(repository.NewPostgresStore(db.DB))
+	organizationService := organizations.NewService(organizations.NewPostgresStore(db.DB))
+	repositories := repository.NewService(repository.NewPostgresStore(db.DB)).WithOrganizationAccess(organizationService)
+	owners := ownerLookup{accounts: accounts, orgs: organizationService}
 	layout, err := storage.NewLayout(a.config.RepoRoot, a.config.TmpRoot)
 	if err != nil {
 		return err
@@ -121,41 +124,42 @@ func (a *App) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("prepare the repository content reader: %w", err)
 	}
-	api.RegisterRepositories(mux, accounts, accounts, repositories, content)
-	api.RegisterSettings(mux, accounts, accounts, repositories)
+	api.RegisterRepositories(mux, accounts, owners, repositories, content)
+	api.RegisterSettings(mux, accounts, owners, repositories)
+	api.RegisterOrganizations(mux, accounts, owners, organizationService, repositories)
 	// The issue surface. It is built on the issue service, which answers its own access
 	// questions through the same repository service the other transports call — so a page,
 	// a payload, and a Git operation cannot disagree about who may see what.
 	refs := references.NewService(accounts, repositories)
 	issueService := issues.NewService(repositories, issues.NewPostgresStore(db.DB)).WithReferences(refs)
-	api.RegisterIssues(mux, accounts, accounts, repositories, issueService)
+	api.RegisterIssues(mux, accounts, owners, repositories, issueService)
 
 	// The comment surface, built on the comment service, which answers its own access questions
 	// through the same repository service the other transports call. It depends on the issue service
 	// because a comment is addressed under its issue's number, so the issue's identifier has to be
 	// resolved — through the shared service, which checks the caller's access before it is known.
 	commentService := comments.NewService(repositories, comments.NewPostgresStore(db.DB)).WithReferences(refs)
-	api.RegisterComments(mux, accounts, accounts, repositories, commentService, issueService)
+	api.RegisterComments(mux, accounts, owners, repositories, commentService, issueService)
 	reactionService := reactions.NewService(repositories, reactions.NewPostgresStore(db.DB))
-	api.RegisterReactions(mux, accounts, accounts, repositories, reactionService, issueService, commentService)
+	api.RegisterReactions(mux, accounts, owners, repositories, reactionService, issueService, commentService)
 
 	// The label surface, built on the label service, which answers its own access questions through the
 	// same repository service the other transports call. It depends on the issue service because a
 	// label is applied under an issue's number.
 	labelService := labels.NewService(repositories, labels.NewPostgresStore(db.DB))
-	api.RegisterLabels(mux, accounts, accounts, repositories, labelService, issueService)
+	api.RegisterLabels(mux, accounts, owners, repositories, labelService, issueService)
 
 	// The milestone surface, built on the milestone service, which answers its own access questions through
 	// the same repository service the other transports call. It needs repository **write** where the label
 	// surface needs admin, because the catalogue puts milestones with the content events rather than the
 	// configuration ones.
 	milestoneService := milestones.NewService(repositories, milestones.NewPostgresStore(db.DB))
-	api.RegisterMilestones(mux, accounts, accounts, repositories, milestoneService, issueService)
+	api.RegisterMilestones(mux, accounts, owners, repositories, milestoneService, issueService)
 
 	// The server-rendered read surfaces. They share the same repository service
 	// and content reader as the API, so a page and a payload cannot disagree
 	// about what a caller may see.
-	renderer, err := web.NewHandler(repositories, content, accounts, accounts, "")
+	renderer, err := web.NewHandler(repositories, content, owners, accounts, "")
 	if err != nil {
 		return fmt.Errorf("prepare the repository renderer: %w", err)
 	}
@@ -172,6 +176,7 @@ func (a *App) Run(ctx context.Context) error {
 		WithLabels(labelService).
 		WithMilestones(milestoneService).
 		WithReferences(refs).
+		WithOrganizations(organizationService, repositories).
 		WithCSRF(accounts)
 	renderer.Register(mux)
 
@@ -212,7 +217,7 @@ func (a *App) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("prepare the Git credential resolver: %w", err)
 	}
-	gitTransport, err := githttp.NewHandler(runner, layout, accounts, repositories,
+	gitTransport, err := githttp.NewHandler(runner, layout, owners, repositories,
 		gitAuthenticator,
 		func(message string, attributes ...any) { logger.Warn(message, attributes...) })
 	if err != nil {

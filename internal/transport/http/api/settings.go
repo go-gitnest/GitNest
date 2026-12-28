@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -121,7 +122,19 @@ func settingsRoutes(mux *http.ServeMux, accounts AccountService, owners Reposito
 		// account with no access has a permission of `none`, which is an answer
 		// rather than a failure: the caller can already list the grants, so
 		// saying "none" discloses nothing they could not read.
-		_, level, err := repositories.Resolve(r.Context(), repository.User(target.ID, target.IsAdmin), row.OwnerID, row.Name)
+		var level repository.Level
+		var err error
+		if row.OrganizationID != "" {
+			if resolver, found := repositories.(interface {
+				ResolveOrganization(context.Context, repository.Principal, string, string) (repository.Repository, repository.Level, error)
+			}); found {
+				_, level, err = resolver.ResolveOrganization(r.Context(), repository.User(target.ID, target.IsAdmin), row.OrganizationID, row.Name)
+			} else {
+				err = repository.ErrNotFound
+			}
+		} else {
+			_, level, err = repositories.Resolve(r.Context(), repository.User(target.ID, target.IsAdmin), row.OwnerID, row.Name)
+		}
 		if err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
 				writeAPIJSON(w, http.StatusOK, false, map[string]any{
