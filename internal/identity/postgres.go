@@ -341,10 +341,14 @@ func (s *PostgresStore) FindInvitationByToken(ctx context.Context, tokenHash []b
 //
 // The account is inserted before the invitation is claimed, because the claim
 // writes the accepting account's identifier at the same time as the acceptance
-// instant — the table requires those two to agree. The claim itself is a
-// conditional UPDATE, which is the serialization point: a replayed or concurrent
-// acceptance finds no unaccepted row, reports ErrInvalidToken, and its
-// transaction rolls the account back with it.
+// instant — the table requires those two to agree. The invitation row is
+// locked FOR UPDATE before the insert, which is the serialization point: a
+// concurrent acceptance waits on the lock, then re-reads the row as accepted
+// and reports ErrInvalidToken. Without the lock, concurrent acceptances all
+// pass the read and race on the users email uniqueness instead, so the losers
+// surface ErrEmailTaken rather than ErrInvalidToken. The claim itself remains
+// a conditional UPDATE, so a replayed acceptance still finds no unaccepted
+// row and its transaction rolls the account back with it.
 func (s *PostgresStore) AcceptInvitation(ctx context.Context, invitationID string, account NewAccount) (User, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -357,7 +361,8 @@ func (s *PostgresStore) AcceptInvitation(ctx context.Context, invitationID strin
 	var email string
 	err = tx.QueryRowContext(ctx, `
 		SELECT email FROM invitations
-		WHERE id = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()`,
+		WHERE id = $1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()
+		FOR UPDATE`,
 		invitationID).Scan(&email)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrInvalidToken
