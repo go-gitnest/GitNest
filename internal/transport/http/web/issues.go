@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-gitnest/GitNest/internal/comments"
 	"github.com/go-gitnest/GitNest/internal/i18n"
 	"github.com/go-gitnest/GitNest/internal/issues"
 	"github.com/go-gitnest/GitNest/internal/references"
@@ -74,6 +76,7 @@ type issueDetailView struct {
 		Version int
 		// RenderedBody is W2.1's sanitized HTML, placed as element content only.
 		RenderedBody template.HTML
+		Controls     bodyControls
 	}
 	// Action is where the mutation form posts, and ListHref is the collection it belongs to.
 	Action   string
@@ -90,6 +93,7 @@ type issueDetailView struct {
 	// Saved reports that the reader arrived from a successful change, so a redirect can say so
 	// without a flash store.
 	Saved          bool
+	Moved          bool
 	History        []issueHistoryView
 	Earlier, Later string
 	TimelineError  bool
@@ -132,6 +136,8 @@ func (h *Handler) WithReferences(refs *references.Service) *Handler {
 // held to: the access decision, the author allowance, and the version guard are all applied by the
 // same code whichever surface calls it.
 type IssueService interface {
+	Transfer(context.Context, issues.TransferInput) (issues.Transfer, error)
+	Moved(context.Context, issues.GetInput) (issues.Transfer, error)
 	Create(ctx context.Context, input issues.CreateInput) (issues.Issue, error)
 	Get(ctx context.Context, input issues.GetInput) (issues.Issue, error)
 	Timeline(ctx context.Context, input issues.TimelineInput) (issues.TimelinePage, error)
@@ -216,9 +222,20 @@ func (h *Handler) issueDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	found, err := h.issues.Get(r.Context(), issues.GetInput{
-		Actor: c.viewer(), RepositoryID: view.row.ID, Number: number,
-	})
+	input := issues.GetInput{Actor: c.viewer(), RepositoryID: view.row.ID, Number: number}
+	found, err := h.issues.Get(r.Context(), input)
+	if errors.Is(err, issues.ErrNotFound) {
+		moved, moveErr := h.issues.Moved(r.Context(), input)
+		if moveErr == nil {
+			w.Header().Set("Cache-Control", "private, no-store")
+			http.Redirect(w, r, h.basePath+moved.Path()+"?outcome=moved", http.StatusMovedPermanently)
+			return
+		}
+		if !errors.Is(moveErr, issues.ErrNotFound) {
+			c.unavailable()
+			return
+		}
+	}
 	if err != nil {
 		c.notFound()
 		return
@@ -226,6 +243,7 @@ func (h *Handler) issueDetail(w http.ResponseWriter, r *http.Request) {
 
 	data := h.issuePage(c, view, found)
 	data.Saved = r.URL.Query().Get(formOutcomeParam) == "saved"
+	data.Moved = r.URL.Query().Get(formOutcomeParam) == "moved"
 	c.render("issue.html", data)
 }
 
@@ -256,10 +274,9 @@ func (h *Handler) issuePage(c requestContext, view *resolved, found issues.Issue
 		form.Title, form.Body = found.Title, found.Body
 		form.Version = found.Version
 		form.CanChange, form.CanDelete = changeFacts(view.level, found, c.viewer())
-		if form.CanChange {
-			data.Form = form
-		}
+		data.Form = form
 	}
+	data.Issue.Controls = h.bodyControls(c, view, found, comments.Comment{}, data.Form.CSRF, data.Form.CanChange)
 	h.issueTimeline(c, data)
 	// The conversation and the labels are assembled last, because their forms need the token and the
 	// permission the issue's own form computed — one decision, shared by every section.

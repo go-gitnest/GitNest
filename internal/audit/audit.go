@@ -106,10 +106,11 @@ const (
 	ActionMilestoneClosed  = "milestone.closed"
 	ActionMilestoneDeleted = "milestone.deleted"
 
-	ActionIssueCreated  = "issue.created"
-	ActionIssueClosed   = "issue.closed"
-	ActionIssueReopened = "issue.reopened"
-	ActionIssueDeleted  = "issue.deleted"
+	ActionIssueCreated     = "issue.created"
+	ActionIssueClosed      = "issue.closed"
+	ActionIssueReopened    = "issue.reopened"
+	ActionIssueDeleted     = "issue.deleted"
+	ActionIssueTransferred = "issue.transferred"
 )
 
 // ActorKind is the kind of principal that acted.

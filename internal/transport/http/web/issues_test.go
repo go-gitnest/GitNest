@@ -20,6 +20,13 @@ import (
 // so these tests are about what a page renders and — importantly — that a page for a repository
 // the caller may not read is the same not-found page a nonexistent repository gets.
 
+func (f *fakeIssueService) Transfer(context.Context, issues.TransferInput) (issues.Transfer, error) {
+	return issues.Transfer{}, issues.ErrNotFound
+}
+func (f *fakeIssueService) Moved(context.Context, issues.GetInput) (issues.Transfer, error) {
+	return issues.Transfer{}, issues.ErrNotFound
+}
+
 // fakeIssueService serves one issue and one page of them.
 type fakeIssueService struct {
 	issue issues.Issue

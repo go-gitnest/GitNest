@@ -102,6 +102,8 @@ go run ./cmd/gitnest serve
 
 The server listens on `0.0.0.0:8080` by default. It does not run migrations automatically. Set `GITNEST_HOST=127.0.0.1` to keep a development instance local.
 
+Before enabling reactions and issue transfers, apply migrations 0013 and 0014 with `gitnest migrate`. Keep a coordinated pre-upgrade backup. Restoring that backup loses reactions and redirects created after it was taken.
+
 Check its endpoints:
 
 ```sh

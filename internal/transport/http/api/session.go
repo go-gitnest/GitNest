@@ -12,6 +12,9 @@ import (
 	"github.com/go-gitnest/GitNest/internal/issues"
 	"github.com/go-gitnest/GitNest/internal/labels"
 	"github.com/go-gitnest/GitNest/internal/milestones"
+	"github.com/go-gitnest/GitNest/internal/reactions"
+	"github.com/go-gitnest/GitNest/internal/repository"
+	"github.com/go-gitnest/GitNest/internal/tasks"
 )
 
 // SessionCookie is the browser session cookie. The name is not part of any
@@ -204,6 +207,14 @@ func statusFor(err error) (int, string) {
 		return http.StatusConflict, err.Error()
 	case errors.Is(err, comments.ErrEmptyBody), errors.Is(err, comments.ErrBodyTooLong),
 		errors.Is(err, comments.ErrNoChange), errors.Is(err, comments.ErrDeleted):
+		return http.StatusUnprocessableEntity, err.Error()
+	case errors.Is(err, reactions.ErrAnonymous):
+		return http.StatusUnauthorized, err.Error()
+	case errors.Is(err, reactions.ErrForbidden), errors.Is(err, repository.ErrArchived):
+		return http.StatusForbidden, err.Error()
+	case errors.Is(err, reactions.ErrNotFound):
+		return http.StatusNotFound, "not found"
+	case errors.Is(err, tasks.ErrInvalidTask), errors.Is(err, reactions.ErrUnknownEmoji):
 		return http.StatusUnprocessableEntity, err.Error()
 
 	// The label domain, on the same terms.

@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/go-gitnest/GitNest/internal/issues"
 	"github.com/go-gitnest/GitNest/internal/repository"
+	"github.com/go-gitnest/GitNest/internal/tasks"
 )
 
 // The versioned issue API.
@@ -49,6 +51,8 @@ import (
 // It is the shared service rather than a store, so this transport cannot bypass a rule the
 // browser would be held to.
 type IssueService interface {
+	Transfer(context.Context, issues.TransferInput) (issues.Transfer, error)
+	Moved(context.Context, issues.GetInput) (issues.Transfer, error)
 	Create(ctx context.Context, input issues.CreateInput) (issues.Issue, error)
 	Get(ctx context.Context, input issues.GetInput) (issues.Issue, error)
 	Timeline(ctx context.Context, input issues.TimelineInput) (issues.TimelinePage, error)
@@ -80,7 +84,14 @@ type issueResponse struct {
 	ClosedBy  *issueUser `json:"closed_by"`
 	// Version is what a client echoes back in a PATCH, which is how a concurrent edit becomes
 	// a visible conflict instead of a silent overwrite.
-	Version int `json:"version"`
+	Version int                  `json:"version"`
+	Tasks   taskProgressResponse `json:"task_progress"`
+}
+
+type taskProgressResponse struct {
+	Total     int `json:"total"`
+	Completed int `json:"completed"`
+	Percent   int `json:"percent"`
 }
 
 // newIssueResponse renders an issue.
@@ -97,6 +108,8 @@ func newIssueResponse(issue issues.Issue) issueResponse {
 		UpdatedAt: formatIssueTime(issue.UpdatedAt),
 		Version:   issue.Version,
 	}
+	p := tasks.Parse(issue.Body)
+	response.Tasks = taskProgressResponse{Total: p.Total, Completed: p.Completed, Percent: p.Percent()}
 	if issue.AuthorID != "" {
 		response.Author = &issueUser{Login: issue.AuthorName}
 	}
@@ -234,9 +247,18 @@ func issueRoutes(mux *http.ServeMux, accounts AccountService, owners RepositoryO
 			return
 		}
 
-		issue, err := service.Get(r.Context(), issues.GetInput{
-			Actor: principal, RepositoryID: row.ID, Number: number,
-		})
+		input := issues.GetInput{Actor: principal, RepositoryID: row.ID, Number: number}
+		issue, err := service.Get(r.Context(), input)
+		if errors.Is(err, issues.ErrNotFound) {
+			var moved issues.Transfer
+			moved, err = service.Moved(r.Context(), input)
+			if err == nil {
+				w.Header().Set("Cache-Control", "private, no-store")
+				w.Header().Set("Location", "/api/v1/repos"+moved.Path())
+				w.WriteHeader(http.StatusMovedPermanently)
+				return
+			}
+		}
 		if err != nil {
 			writeDomainError(w, err)
 			return
@@ -292,6 +314,58 @@ func issueRoutes(mux *http.ServeMux, accounts AccountService, owners RepositoryO
 		}
 		updated, ok := applyIssuePatch(w, r, service, row.ID, principal, number, patch)
 		if !ok {
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, false, newIssueResponse(updated))
+	})
+
+	mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/issues/{number}/transfer", func(w http.ResponseWriter, r *http.Request) {
+		row, actor, ok := resolveIssueRepository(w, r, accounts, owners, repositories)
+		if !ok {
+			return
+		}
+		n, ok := issueNumber(w, r)
+		if !ok {
+			return
+		}
+		var body struct {
+			Destination string `json:"destination"`
+		}
+		if !decodeJSONBody(w, r, &body) {
+			return
+		}
+		id, err := issues.DestinationID(r.Context(), actor, body.Destination, owners, repositories)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		moved, err := service.Transfer(r.Context(), issues.TransferInput{
+			Actor: actor, RepositoryID: row.ID, Number: n, DestinationRepositoryID: id, Request: requestContextFor(r),
+		})
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		w.Header().Set("Location", "/api/v1/repos"+moved.Path())
+		writeAPIJSON(w, http.StatusOK, false, newIssueResponse(moved.Issue))
+	})
+
+	mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/issues/{number}/tasks/{task}", func(w http.ResponseWriter, r *http.Request) {
+		row, principal, ok := resolveIssueRepository(w, r, accounts, owners, repositories)
+		if !ok {
+			return
+		}
+		number, ok := issueNumber(w, r)
+		if !ok {
+			return
+		}
+		index, version, ok := taskRequest(w, r)
+		if !ok {
+			return
+		}
+		updated, err := service.Edit(r.Context(), issues.EditInput{Actor: principal, RepositoryID: row.ID, Number: number, ToggleTask: &index, ExpectedVersion: version})
+		if err != nil {
+			writeDomainError(w, err)
 			return
 		}
 		writeAPIJSON(w, http.StatusOK, false, newIssueResponse(updated))
@@ -491,6 +565,25 @@ func issueNumber(w http.ResponseWriter, r *http.Request) (int64, bool) {
 		return 0, false
 	}
 	return number, true
+}
+
+func taskRequest(w http.ResponseWriter, r *http.Request) (int, int, bool) {
+	index, err := strconv.Atoi(r.PathValue("task"))
+	if err != nil || index < 0 {
+		writeValidationError(w, tasks.ErrInvalidTask)
+		return 0, 0, false
+	}
+	var body struct {
+		Version int `json:"version"`
+	}
+	if !decodeJSONBody(w, r, &body) {
+		return 0, 0, false
+	}
+	if body.Version < 1 {
+		writeError(w, http.StatusUnprocessableEntity, "a toggle must name the version it read")
+		return 0, 0, false
+	}
+	return index, body.Version, true
 }
 
 // issueLocation renders the canonical path of an issue.

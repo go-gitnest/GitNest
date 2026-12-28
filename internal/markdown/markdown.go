@@ -60,6 +60,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/text"
@@ -182,6 +183,22 @@ func newParser() goldmark.Markdown {
 }
 
 var proseParser = newParser().Parser()
+
+// WalkTasks visits the marker byte of each checkbox recognized by the renderer.
+// The checkbox is the first inline node of its list item's first block.
+func WalkTasks(source string, visit func(offset int, checked bool)) {
+	doc := proseParser.Parse(text.NewReader([]byte(source)))
+	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if box, ok := node.(*extast.TaskCheckBox); entering && ok && box.Parent().Lines().Len() > 0 {
+			line := box.Parent().Lines().At(0)
+			start := line.Start
+			if start+2 < len(source) && source[start] == '[' && source[start+2] == ']' {
+				visit(start+1, box.IsChecked)
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+}
 
 // WalkProse visits the source spans where an automatic link can be inserted.
 // Use the renderer's Markdown grammar so nested fences, multiline code spans,

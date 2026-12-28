@@ -10,6 +10,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/comments"
 	"github.com/go-gitnest/GitNest/internal/issues"
 	"github.com/go-gitnest/GitNest/internal/repository"
+	"github.com/go-gitnest/GitNest/internal/tasks"
 )
 
 // The versioned comment API.
@@ -73,7 +74,8 @@ type commentResponse struct {
 	EditedAt *string `json:"edited_at"`
 	// Version is what a client echoes back in a PATCH, which is how a concurrent edit becomes a
 	// visible conflict rather than a silent overwrite.
-	Version int `json:"version"`
+	Version int                  `json:"version"`
+	Tasks   taskProgressResponse `json:"task_progress"`
 }
 
 // revisionResponse is one entry in a comment's edit history.
@@ -95,6 +97,8 @@ func newCommentResponse(comment comments.Comment) commentResponse {
 		CreatedAt: formatIssueTime(comment.CreatedAt),
 		Version:   comment.Version,
 	}
+	p := tasks.Parse(comment.Body)
+	response.Tasks = taskProgressResponse{Total: p.Total, Completed: p.Completed, Percent: p.Percent()}
 	if comment.AuthorID != "" {
 		response.Author = &issueUser{Login: comment.AuthorName}
 	}
@@ -233,6 +237,23 @@ func RegisterComments(mux *http.ServeMux, accounts AccountService, owners Reposi
 			Actor: principal, RepositoryID: issue.RepositoryID, IssueID: issue.ID,
 			CommentID: existing.ID, Body: *patch.Body, ExpectedVersion: *patch.Version,
 		})
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		writeAPIJSON(w, http.StatusOK, false, newCommentResponse(updated))
+	})
+
+	mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/issues/{number}/comments/{comment}/tasks/{task}", func(w http.ResponseWriter, r *http.Request) {
+		_, principal, issue, existing, ok := resolveOneComment(w, r, accounts, owners, repositories, commentsService, issuesService)
+		if !ok {
+			return
+		}
+		index, version, ok := taskRequest(w, r)
+		if !ok {
+			return
+		}
+		updated, err := commentsService.Edit(r.Context(), comments.EditInput{Actor: principal, RepositoryID: issue.RepositoryID, IssueID: issue.ID, CommentID: existing.ID, ToggleTask: &index, ExpectedVersion: version})
 		if err != nil {
 			writeDomainError(w, err)
 			return

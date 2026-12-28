@@ -13,7 +13,9 @@ import (
 	"github.com/go-gitnest/GitNest/internal/issues"
 	"github.com/go-gitnest/GitNest/internal/labels"
 	"github.com/go-gitnest/GitNest/internal/milestones"
+	"github.com/go-gitnest/GitNest/internal/reactions"
 	"github.com/go-gitnest/GitNest/internal/repository"
+	"github.com/go-gitnest/GitNest/internal/tasks"
 )
 
 // The issue mutation surfaces.
@@ -217,6 +219,10 @@ func (h *Handler) issueUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch values.action {
+	case "reaction", "task":
+		h.applyBodyAction(c, view, number, values)
+	case "transfer":
+		h.applyTransfer(c, view, number, values)
 	case actionEdit:
 		h.applyIssueEdit(c, view, number, values)
 	case actionClose, actionReopen:
@@ -341,6 +347,10 @@ func (h *Handler) renderUpdateError(c requestContext, view *resolved, number int
 func (h *Handler) messageFor(c requestContext, err error) (form string, title string) {
 	catalogue := c.catalogue()
 	switch {
+	case errors.Is(err, tasks.ErrInvalidTask), errors.Is(err, reactions.ErrUnknownEmoji):
+		return catalogue.T(i18n.IDIssuesBadRequestBody), ""
+	case errors.Is(err, comments.ErrConflict):
+		return catalogue.T(i18n.IDCommentsConflict), ""
 	case errors.Is(err, issues.ErrInvalidTitle):
 		return "", catalogue.T(i18n.IDIssuesTitleInvalid)
 	case errors.Is(err, issues.ErrInvalidBody):
@@ -351,11 +361,11 @@ func (h *Handler) messageFor(c requestContext, err error) (form string, title st
 		return catalogue.T(i18n.IDIssuesNoChange), ""
 	case errors.Is(err, issues.ErrAlreadyInState):
 		return catalogue.T(i18n.IDIssuesAlreadyInState), ""
-	case errors.Is(err, issues.ErrForbidden):
+	case errors.Is(err, issues.ErrForbidden), errors.Is(err, reactions.ErrForbidden), errors.Is(err, comments.ErrForbidden), errors.Is(err, repository.ErrArchived):
 		return catalogue.T(i18n.IDIssuesForbidden), ""
 	case errors.Is(err, issues.ErrAnonymousAuthor):
 		return catalogue.T(i18n.IDIssuesSignInRequiredBody), ""
-	case errors.Is(err, issues.ErrNotFound):
+	case errors.Is(err, issues.ErrNotFound), errors.Is(err, reactions.ErrNotFound), errors.Is(err, comments.ErrNotFound):
 		return catalogue.T(i18n.IDIssuesGone), ""
 	default:
 		return catalogue.T(i18n.IDAppErrorGeneric), ""
@@ -372,10 +382,13 @@ func (h *Handler) messageFor(c requestContext, err error) (form string, title st
 // inspects the response reads the same meaning from either surface.
 func statusForFormError(err error) int {
 	switch {
-	case errors.Is(err, issues.ErrForbidden), errors.Is(err, issues.ErrAnonymousAuthor),
+	case errors.Is(err, reactions.ErrAnonymous):
+		return http.StatusUnauthorized
+	case errors.Is(err, reactions.ErrForbidden), errors.Is(err, repository.ErrArchived),
+		errors.Is(err, issues.ErrForbidden), errors.Is(err, issues.ErrAnonymousAuthor),
 		errors.Is(err, comments.ErrForbidden), errors.Is(err, comments.ErrAnonymousAuthor):
 		return http.StatusForbidden
-	case errors.Is(err, issues.ErrNotFound), errors.Is(err, comments.ErrNotFound):
+	case errors.Is(err, issues.ErrNotFound), errors.Is(err, comments.ErrNotFound), errors.Is(err, reactions.ErrNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, issues.ErrConflict), errors.Is(err, comments.ErrConflict):
 		return http.StatusConflict

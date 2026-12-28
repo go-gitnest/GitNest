@@ -513,7 +513,7 @@ func TestTheFormsAreAbsentWithoutATokenIssuer(t *testing.T) {
 }
 
 // unknownEmptyService satisfies the interface without answering anything, for the test above.
-type unknownEmptyService struct{}
+type unknownEmptyService struct{ fakeIssueService }
 
 func (unknownEmptyService) Create(context.Context, issues.CreateInput) (issues.Issue, error) {
 	return issues.Issue{}, issues.ErrNotFound

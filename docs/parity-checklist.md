@@ -170,7 +170,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] Edit issue title and body with an append-only revision record — P2
 - [x] Close and reopen an issue with state-change history — P2
 - [x] Delete an issue with audit — P2
-- [ ] Transfer an issue to another repository with a number redirect — P2
+- [x] Transfer an issue to another repository with a number redirect — P2
 - [ ] Issue list with filters for state, label, milestone, assignee, author, and sort — P2
 - [x] Issue counts that never leak a private repository's numbers — P2
 
@@ -185,7 +185,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] Pinned issues on a repository — P2
 - [x] Issue templates from `.github/ISSUE_TEMPLATE` with a picker — P2
 - [x] Template config that routes blank issues to a contact link — P2
-- [ ] Task lists with a rendered progress summary and a toggle endpoint — P2
+- [x] Task lists with a rendered progress summary and a toggle endpoint — P2
 
 ### Comments, mentions, and reactions (P2)
 
@@ -194,7 +194,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] `@user` mentions with notification and access-respecting rendering — P2
 - [x] `#123` and `owner/repo#123` reference resolution with a link table — P2
 - [x] Cross-references recorded in both timelines — P2
-- [ ] Emoji reactions from a fixed allowlist with idempotent toggling — P2
+- [x] Emoji reactions from a fixed allowlist with idempotent toggling — P2
 - [x] Comment edit and delete permission rules with denied-case coverage — P2
 - [x] Markdown rendering with tables, task lists, strikethrough, autolinks, and fenced code — P2
 - [x] Raw HTML disabled in all rendered user text — P2

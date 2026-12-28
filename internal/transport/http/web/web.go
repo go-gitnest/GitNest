@@ -118,7 +118,8 @@ type Handler struct {
 	csrf CSRFIssuer
 	// comments serves the issue page's conversation. It is nil when the caller did not provide one, in
 	// which case the section is not rendered rather than rendered broken.
-	comments CommentService
+	comments  CommentService
+	reactions ReactionService
 	// labels serves the label list and the issue page's label section. Nil on the same terms.
 	labels LabelService
 	// milestones serves the milestone list and the issue page's milestone section. Nil on the same terms.

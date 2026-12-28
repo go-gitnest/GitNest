@@ -17,8 +17,8 @@
 //
 // # History
 //
-// Four lifecycle events are recorded in the audit ledger — `issue.created`,
-// `issue.closed`, `issue.reopened`, `issue.deleted` — and that ledger is the
+// The audit ledger records `issue.created`, `issue.closed`, `issue.reopened`,
+// `issue.transferred` and `issue.deleted`. That ledger is the
 // state-change history W2.2's acceptance requires. Nothing in this package keeps a
 // second history, because two records of one change drift.
 //
@@ -34,6 +34,7 @@
 //   - editing, closing, and reopening require repository write **or** being the author,
 //     which is the "issue author rules" of W2.2's acceptance
 //   - deleting requires repository write
+//   - transferring requires source write and destination read
 //
 // A refusal is a `403` rather than a not-found for a caller who may already read the
 // issue, on the same reasoning W1.10b recorded for an archived repository: existence is

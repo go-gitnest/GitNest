@@ -79,6 +79,7 @@ type commentView struct {
 	Version int
 	// EditBody is what the reader submitted when an edit was refused, so their text is not lost.
 	EditBody string
+	Controls bodyControls
 }
 
 // commentRevisionView is one previous body.
@@ -181,6 +182,9 @@ func (h *Handler) commentSection(c requestContext, view *resolved, issue issues.
 			row.History = h.commentHistory(c, view, issue, comment)
 		}
 		row.CanChange, row.CanDelete = commentFacts(view.level, comment, c.viewer())
+		if !comment.Deleted {
+			row.Controls = h.bodyControls(c, view, issue, comment, form.CSRF, row.CanChange)
+		}
 		rendered = append(rendered, row)
 	}
 	return rendered, section
