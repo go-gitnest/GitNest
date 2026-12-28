@@ -80,7 +80,7 @@ func TestRepositoryTemplateCopiesOnlyBareContentAndRequiresReadAccess(t *testing
 		t.Fatalf("new layout: %v", err)
 	}
 	w.service.WithTemplateStorage(layout)
-	source := w.create(t, "starter", repository.VisibilityPublic)
+	source := w.create(t, "starter", repository.VisibilityPrivate)
 	sourcePath, err := layout.EnsureRepository(source.StorageID)
 	if err != nil {
 		t.Fatalf("ensure source: %v", err)

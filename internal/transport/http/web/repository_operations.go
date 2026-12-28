@@ -78,7 +78,7 @@ func (h *Handler) repositorySettingsPost(w http.ResponseWriter, r *http.Request)
 			renderRepositoryOperationError(c, err)
 			return
 		}
-		http.Redirect(w, r, "/"+view.owner.Username+"/"+view.row.Name+"/settings", http.StatusSeeOther)
+		http.Redirect(w, r, "/"+view.owner.Username+"/"+view.row.Name+"/settings/operations", http.StatusSeeOther)
 		return
 	}
 	if action == "cancel-transfer" {
@@ -86,7 +86,7 @@ func (h *Handler) repositorySettingsPost(w http.ResponseWriter, r *http.Request)
 			renderRepositoryOperationError(c, err)
 			return
 		}
-		http.Redirect(w, r, "/"+view.owner.Username+"/"+view.row.Name+"/settings", http.StatusSeeOther)
+		http.Redirect(w, r, "/"+view.owner.Username+"/"+view.row.Name+"/settings/operations", http.StatusSeeOther)
 		return
 	}
 	visibility := repository.Visibility(strings.TrimSpace(r.FormValue("visibility")))
@@ -106,7 +106,7 @@ func (h *Handler) repositorySettingsPost(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	_ = updated
-	http.Redirect(w, r, "/"+view.owner.Username+"/"+view.row.Name+"/settings", http.StatusSeeOther)
+	http.Redirect(w, r, "/"+view.owner.Username+"/"+view.row.Name+"/settings/operations", http.StatusSeeOther)
 }
 
 func (h *Handler) transferPage(w http.ResponseWriter, r *http.Request) {

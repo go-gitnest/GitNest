@@ -291,8 +291,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		}
 	}
 	if _, ok := h.repositories.(RepositoryOperationsService); ok && h.csrf != nil {
-		mux.HandleFunc("GET /{owner}/{repo}/settings", h.repositorySettings)
-		mux.HandleFunc("POST /{owner}/{repo}/settings", h.repositorySettingsPost)
+		mux.HandleFunc("GET /{owner}/{repo}/settings/operations", h.repositorySettings)
+		mux.HandleFunc("POST /{owner}/{repo}/settings/operations", h.repositorySettingsPost)
 		mux.HandleFunc("GET /transfers/{transfer}", h.transferPage)
 		mux.HandleFunc("POST /transfers/{transfer}", h.transferPost)
 	}

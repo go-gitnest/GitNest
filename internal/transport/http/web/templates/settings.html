@@ -2,7 +2,7 @@
 <article>
   <h1>{{ T "app.settings.title" .FullName }}</h1>
   {{ if .Error }}<p role="alert">{{ .Error }}</p>{{ end }}
-  <form method="post" action="/{{ .OwnerName }}/{{ .RepoName }}/settings">
+  <form method="post" action="/{{ .OwnerName }}/{{ .RepoName }}/settings/operations">
     <input type="hidden" name="csrf_token" value="{{ .CSRF }}">
     <input type="hidden" name="action" value="save">
     <label>{{ T "app.settings.visibility" }}
@@ -20,14 +20,14 @@
   <section>
     <h2>{{ T "app.settings.transfer" }}</h2>
     {{ if .TransferID }}<p>{{ T "app.transfer.pending" }}</p>
-    <form method="post" action="/{{ .OwnerName }}/{{ .RepoName }}/settings">
+    <form method="post" action="/{{ .OwnerName }}/{{ .RepoName }}/settings/operations">
       <input type="hidden" name="csrf_token" value="{{ .CSRF }}">
       <input type="hidden" name="action" value="cancel-transfer">
       <input type="hidden" name="transfer_id" value="{{ .TransferID }}">
       <button type="submit">{{ T "app.transfer.cancel" }}</button>
     </form>
     {{ else }}
-    <form method="post" action="/{{ .OwnerName }}/{{ .RepoName }}/settings">
+    <form method="post" action="/{{ .OwnerName }}/{{ .RepoName }}/settings/operations">
       <input type="hidden" name="csrf_token" value="{{ .CSRF }}">
       <input type="hidden" name="action" value="transfer">
       <label>{{ T "app.settings.transfer_target" }} <input name="target" required></label>
