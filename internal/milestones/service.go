@@ -370,7 +370,7 @@ func (s *Service) setState(ctx context.Context, t setState) (Milestone, error) {
 			SubjectID:     existing.ID,
 			SourceAddress: t.request.SourceAddress,
 			UserAgent:     t.request.UserAgent,
-			Detail:        map[string]any{"state": audit.Change{From: string(t.from), To: string(t.to)}},
+			Detail:        map[string]any{"state": audit.Change{From: string(t.from), To: string(t.to)}, "repository_id": t.repositoryID},
 		}
 		if t.actor.IsInstanceAdmin {
 			event.ActorKind = audit.ActorAdmin
@@ -412,7 +412,7 @@ func (s *Service) Delete(ctx context.Context, input DeleteInput) error {
 		ScopeID:       existing.ID,
 		SubjectType:   audit.SubjectMilestone,
 		SubjectID:     existing.ID,
-		Detail:        map[string]any{"title": existing.Title, "number": existing.Number},
+		Detail:        map[string]any{"title": existing.Title, "number": existing.Number, "repository_id": input.RepositoryID},
 		SourceAddress: input.Request.SourceAddress,
 		UserAgent:     input.Request.UserAgent,
 	}

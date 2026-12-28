@@ -1,0 +1,11 @@
+{{ define "content" }}
+<article>
+  <h1>Forks of {{ .FullName }}</h1>
+  {{ if .Forks }}
+  <ul>
+    {{ range .Forks }}<li><a href="{{ .Href }}">{{ .Owner }}/{{ .Name }}</a> <span>{{ .Visibility }}</span></li>{{ end }}
+  </ul>
+  {{ else }}<p>No forks</p>{{ end }}
+  {{ if .MoreHref }}<p><a href="{{ .MoreHref }}">More forks</a></p>{{ end }}
+</article>
+{{ end }}

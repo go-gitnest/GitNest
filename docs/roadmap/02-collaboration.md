@@ -902,7 +902,11 @@ first release.
 
 ### W2.15 Audit and activity events
 
-- **Status:** not started
+- **Status:** implemented. Collaboration actions emit the phase-2 catalogue events into the shared
+  audit record; repository and organization activity feeds are served over the API and
+  server-rendered pages with visibility gating; forks are listed with their upstream relationship,
+  filtered by fork visibility. No `issue.edited`/`label.edited` action was added, per the note
+  below.
 - **Deliverable:** The audit and activity event surface for collaboration: the event types the catalogue
   tags phase 2, the repository and organization activity feeds, and the shared record the rest of the
   phase writes into.

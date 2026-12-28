@@ -61,6 +61,9 @@ func (s *Service) InitiateTransfer(ctx context.Context, input TransferInput) (Re
 		"target_owner_id":        input.TargetOwnerID,
 		"target_organization_id": input.TargetOrganizationID,
 	}
+	if found.OrganizationID != "" {
+		event.Detail["organization_id"] = found.OrganizationID
+	}
 	return store.CreateTransfer(ctx, NewRepositoryTransfer{
 		ID: id, RepositoryID: found.ID, SourceOwnerID: found.OwnerID,
 		SourceOrganizationID: found.OrganizationID, TargetOwnerID: input.TargetOwnerID,
@@ -118,7 +121,7 @@ func (s *Service) AcceptTransfer(ctx context.Context, input TransferActionInput)
 		return Repository{}, err
 	}
 	event := s.event(input.Actor, input.Request, audit.ActionRepoTransferred, transfer.RepositoryID)
-	event.Detail = map[string]any{"transfer_id": transfer.ID}
+	event.Detail = map[string]any{"transfer_id": transfer.ID, "target_organization_id": transfer.TargetOrganizationID}
 	return store.AcceptTransfer(ctx, transfer.ID, event)
 }
 

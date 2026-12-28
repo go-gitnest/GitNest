@@ -118,6 +118,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Repository, er
 		"name":       name,
 		"visibility": string(visibility),
 	}
+	if input.OrganizationID != "" {
+		event.Detail["organization_id"] = input.OrganizationID
+	}
 	if input.TemplateRepositoryID != "" {
 		event.Detail["template_repository_id"] = input.TemplateRepositoryID
 	}
@@ -475,6 +478,51 @@ func (s *Service) List(ctx context.Context, query ListQuery) (Page, error) {
 		page.Repositories = []Repository{}
 	}
 	return page, nil
+}
+
+// ListForks lists the forks of a readable upstream repository. Visibility is
+// checked through the same decision used by every other repository read before
+// a row consumes a page slot, so a private fork never shifts a visible page.
+func (s *Service) ListForks(ctx context.Context, actor Principal, upstreamID string, limit, offset int) (ForkPage, error) {
+	if _, _, err := s.Require(ctx, actor, upstreamID, LevelRead); err != nil {
+		return ForkPage{}, err
+	}
+	store, ok := s.store.(ForkStore)
+	if !ok {
+		return ForkPage{}, ErrNotFound
+	}
+	if limit <= 0 {
+		limit = DefaultListLimit
+	}
+	if limit > MaxListLimit {
+		limit = MaxListLimit
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	found, err := store.ListForks(ctx, upstreamID)
+	if err != nil {
+		return ForkPage{}, err
+	}
+	visible := make([]Fork, 0, len(found))
+	for _, fork := range found {
+		if _, _, err := s.decide(ctx, actor, fork.Repository); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			return ForkPage{}, err
+		}
+		visible = append(visible, fork)
+	}
+	if offset >= len(visible) {
+		return ForkPage{Forks: []Fork{}}, nil
+	}
+	end := offset + limit
+	more := end < len(visible)
+	if end > len(visible) {
+		end = len(visible)
+	}
+	return ForkPage{Forks: visible[offset:end], HasMore: more}, nil
 }
 
 // Rename changes a repository's name.

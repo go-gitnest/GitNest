@@ -662,8 +662,13 @@ func (s *Service) AcceptOutsideCollaborator(ctx context.Context, in AcceptOutsid
 		(in.OrganizationID != "" && invitation.OrganizationID != in.OrganizationID) {
 		return ErrOutsideInvitation
 	}
-	e := s.teamEvent(in.Actor, in.Request, audit.ActionOutsideCollaboratorAccepted, invitation.OrganizationID, invitation.UserID)
-	e.SubjectType = audit.SubjectAccount
+	actorID, kind, address, agent := audit.Actor(in.Actor.UserID, in.Actor.IsInstanceAdmin, in.Request)
+	e := audit.Event{
+		Action: audit.ActionRepoCollaboratorAdded, ActorID: actorID, ActorKind: kind,
+		ScopeType: audit.ScopeRepository, ScopeID: invitation.RepositoryID,
+		SubjectType: audit.SubjectCollaborator, SubjectID: invitation.UserID,
+		SourceAddress: address, UserAgent: agent,
+	}
 	e.Detail = map[string]any{"repository_id": invitation.RepositoryID, "role": invitation.Role.String()}
 	return store.AcceptOutsideInvitation(ctx, invitation.ID, in.Actor.UserID, e)
 }

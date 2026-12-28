@@ -163,8 +163,8 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] Social preview image and repository avatar — P1
 - [ ] Release, package, environment, and deployment lists on the repository page — P6
 - [ ] Insights entry points (contributors, commit activity, code frequency, dependency graph, traffic) — P7
-- [ ] Repository events feed — P2
-- [ ] Fork list with upstream relationship — P2
+- [x] Repository events feed — P2
+- [x] Fork list with upstream relationship — P2
 
 ## Issues — P2
 

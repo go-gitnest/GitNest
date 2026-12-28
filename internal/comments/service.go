@@ -353,7 +353,7 @@ func (s *Service) Delete(ctx context.Context, input DeleteInput) error {
 		SubjectID:   comment.ID,
 		// The record names the comment's issue, which is what makes it answerable after the comment's
 		// text is gone: an operator asking "what was removed from this conversation" has the issue.
-		Detail:        map[string]any{"issue_id": comment.IssueID},
+		Detail:        map[string]any{"issue_id": comment.IssueID, "repository_id": input.RepositoryID},
 		SourceAddress: input.Request.SourceAddress,
 		UserAgent:     input.Request.UserAgent,
 	}

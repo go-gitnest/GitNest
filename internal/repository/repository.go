@@ -337,6 +337,19 @@ type Page struct {
 	HasMore bool
 }
 
+// Fork is a repository that was copied from an upstream repository. Owner is
+// the public owner segment used to address the fork.
+type Fork struct {
+	Repository Repository
+	Owner      string
+}
+
+// ForkPage is one visibility-filtered fork listing.
+type ForkPage struct {
+	Forks   []Fork
+	HasMore bool
+}
+
 // Collaborator is one direct grant.
 type Collaborator struct {
 	UserID string
@@ -476,4 +489,10 @@ type RepositoryScopedOrganizationAccess interface {
 // lightweight fakes.
 type OrganizationStore interface {
 	FindByOrganizationAndFoldedName(ctx context.Context, organizationID, nameFolded string) (Repository, error)
+}
+
+// ForkStore lists fork metadata. It is optional so repository fakes from the
+// earlier hosting workstreams remain valid.
+type ForkStore interface {
+	ListForks(context.Context, string) ([]Fork, error)
 }

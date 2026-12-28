@@ -122,8 +122,10 @@ func NewReader(db *sql.DB) *Reader {
 
 // Entry is one stored record.
 type Entry struct {
+	ID            string
 	Action        string
 	ActorID       string
+	ActorName     string
 	ActorKind     string
 	ScopeType     string
 	ScopeID       string
@@ -148,12 +150,14 @@ type Entry struct {
 // it claims to have recorded, and it is the shape the phase-8 console queries.
 func (r *Reader) ForSubject(ctx context.Context, subjectType, subjectID string) ([]Entry, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT action, COALESCE(actor_id::text, ''), actor_kind, scope_type,
-		       COALESCE(scope_id::text, ''), subject_type, COALESCE(subject_id::text, ''),
-		       detail, COALESCE(source_address, ''), COALESCE(user_agent, ''), created_at
-		FROM audit_events
-		WHERE subject_type = $1 AND subject_id = $2
-		ORDER BY created_at, id`, subjectType, subjectID)
+		SELECT ae.id, ae.action, COALESCE(ae.actor_id::text, ''), COALESCE(actor.username, ''),
+		       ae.actor_kind, ae.scope_type, COALESCE(ae.scope_id::text, ''), ae.subject_type,
+		       COALESCE(ae.subject_id::text, ''), ae.detail, COALESCE(ae.source_address, ''),
+		       COALESCE(ae.user_agent, ''), ae.created_at
+		FROM audit_events ae
+		LEFT JOIN users actor ON actor.id = ae.actor_id
+		WHERE ae.subject_type = $1 AND ae.subject_id = $2
+		ORDER BY ae.created_at, ae.id`, subjectType, subjectID)
 	if err != nil {
 		return nil, fmt.Errorf("read the audit trail: %w", err)
 	}
@@ -166,7 +170,7 @@ func (r *Reader) ForSubject(ctx context.Context, subjectType, subjectID string) 
 			detail []byte
 		)
 		if err := rows.Scan(
-			&entry.Action, &entry.ActorID, &entry.ActorKind, &entry.ScopeType,
+			&entry.ID, &entry.Action, &entry.ActorID, &entry.ActorName, &entry.ActorKind, &entry.ScopeType,
 			&entry.ScopeID, &entry.SubjectType, &entry.SubjectID, &detail,
 			&entry.SourceAddress, &entry.UserAgent, &entry.CreatedAt,
 		); err != nil {
@@ -178,6 +182,76 @@ func (r *Reader) ForSubject(ctx context.Context, subjectType, subjectID string) 
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
+}
+
+// ForRepository returns the activity records associated with a repository.
+// Issue, comment, label, and milestone records carry repository_id in their
+// detail because their audit scope is the changed object. Direct repository
+// records are selected by scope. The extra row reports whether another page
+// exists without computing a total.
+func (r *Reader) ForRepository(ctx context.Context, repositoryID string, limit, offset int) ([]Entry, bool, error) {
+	return r.feed(ctx, `
+		(ae.scope_type = 'repository' AND ae.scope_id = $1::uuid)
+		OR ae.detail->>'repository_id' = $1::text
+		OR ae.detail->>'from_repository_id' = $1::text`, repositoryID, limit, offset)
+}
+
+// ForOrganization returns activity for an organization and its repositories.
+func (r *Reader) ForOrganization(ctx context.Context, organizationID string, limit, offset int) ([]Entry, bool, error) {
+	return r.feed(ctx, `
+		(ae.scope_type = 'organization' AND ae.scope_id = $1::uuid)
+		OR ae.detail->>'organization_id' = $1::text
+		OR ae.detail->>'target_organization_id' = $1::text
+		OR (ae.scope_type = 'repository' AND EXISTS (
+			SELECT 1 FROM repositories repo
+			WHERE repo.id = ae.scope_id::uuid AND repo.organization_id = $1::uuid
+		))`, organizationID, limit, offset)
+}
+
+func (r *Reader) feed(ctx context.Context, predicate, scopeID string, limit, offset int) ([]Entry, bool, error) {
+	if limit < 1 {
+		limit = 30
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT ae.id, ae.action, COALESCE(ae.actor_id::text, ''), COALESCE(actor.username, ''),
+		       ae.actor_kind, ae.scope_type, COALESCE(ae.scope_id::text, ''), ae.subject_type,
+		       COALESCE(ae.subject_id::text, ''), ae.detail, COALESCE(ae.source_address, ''),
+		       COALESCE(ae.user_agent, ''), ae.created_at
+		FROM audit_events ae
+		LEFT JOIN users actor ON actor.id = ae.actor_id
+		WHERE `+predicate+`
+		ORDER BY ae.created_at DESC, ae.id DESC
+		LIMIT $2 OFFSET $3`, scopeID, limit+1, offset)
+	if err != nil {
+		return nil, false, fmt.Errorf("read the activity feed: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	entries := make([]Entry, 0, limit)
+	for rows.Next() {
+		var entry Entry
+		var detail []byte
+		if err := rows.Scan(&entry.ID, &entry.Action, &entry.ActorID, &entry.ActorName,
+			&entry.ActorKind, &entry.ScopeType, &entry.ScopeID, &entry.SubjectType,
+			&entry.SubjectID, &detail, &entry.SourceAddress, &entry.UserAgent, &entry.CreatedAt); err != nil {
+			return nil, false, fmt.Errorf("read an activity record: %w", err)
+		}
+		if err := json.Unmarshal(detail, &entry.Detail); err != nil {
+			return nil, false, fmt.Errorf("decode the activity detail: %w", err)
+		}
+		entries = append(entries, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	more := len(entries) > limit
+	if more {
+		entries = entries[:limit]
+	}
+	return entries, more, nil
 }
 
 // Count returns how many records exist, which a test uses to prove that a

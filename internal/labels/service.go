@@ -140,7 +140,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Label, error) 
 	event := s.event(input.Actor, audit.ActionLabelCreated, input.Request)
 	event.ScopeID = id
 	event.SubjectID = id
-	event.Detail = map[string]any{"name": name, "color": color}
+	event.Detail = map[string]any{"name": name, "color": color, "repository_id": input.RepositoryID}
 
 	return s.store.Create(ctx, StoreCreate{
 		ID: id, RepositoryID: input.RepositoryID,
@@ -268,7 +268,7 @@ func (s *Service) Delete(ctx context.Context, input DeleteInput) error {
 	event := s.event(input.Actor, audit.ActionLabelDeleted, input.Request)
 	event.ScopeID = existing.ID
 	event.SubjectID = existing.ID
-	event.Detail = map[string]any{"name": existing.Name, "color": existing.Color}
+	event.Detail = map[string]any{"name": existing.Name, "color": existing.Color, "repository_id": input.RepositoryID}
 
 	return s.store.Delete(ctx, StoreDelete{
 		RepositoryID: input.RepositoryID, LabelID: existing.ID, Event: event,

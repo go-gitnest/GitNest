@@ -229,7 +229,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Issue, error) 
 	event := s.event(input.Actor, audit.ActionIssueCreated, input.Request)
 	event.ScopeID = id
 	event.SubjectID = id
-	event.Detail = map[string]any{"title": title, "state": string(StateOpen)}
+	event.Detail = map[string]any{"title": title, "state": string(StateOpen), "repository_id": input.RepositoryID}
 
 	return s.store.Create(ctx, StoreCreate{
 		ID:           id,
@@ -464,7 +464,7 @@ func (s *Service) transition(ctx context.Context, t transition) (Issue, error) {
 	event := s.event(t.actor, t.action, t.request)
 	event.ScopeID = issue.ID
 	event.SubjectID = issue.ID
-	event.Detail = map[string]any{"state": audit.Change{From: string(t.from), To: string(t.to)}}
+	event.Detail = map[string]any{"state": audit.Change{From: string(t.from), To: string(t.to)}, "repository_id": t.repositoryID}
 
 	return s.store.SetState(ctx, StoreSetState{
 		RepositoryID: t.repositoryID,
@@ -500,7 +500,7 @@ func (s *Service) Delete(ctx context.Context, input DeleteInput) error {
 	event := s.event(input.Actor, audit.ActionIssueDeleted, input.Request)
 	event.ScopeID = issue.ID
 	event.SubjectID = issue.ID
-	event.Detail = map[string]any{"number": issue.Number, "title": issue.Title}
+	event.Detail = map[string]any{"number": issue.Number, "title": issue.Title, "repository_id": input.RepositoryID}
 
 	return s.store.Delete(ctx, StoreDelete{
 		RepositoryID: input.RepositoryID, Number: input.Number, Event: event,
