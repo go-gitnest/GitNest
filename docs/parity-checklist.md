@@ -192,8 +192,8 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [x] Comments with Markdown, edit history, and delete-with-audit — P2
 - [x] Stable comment ordering by creation time plus identifier — P2
 - [ ] `@user` mentions with notification and access-respecting rendering — P2
-- [ ] `#123` and `owner/repo#123` reference resolution with a link table — P2
-- [ ] Cross-references recorded in both timelines — P2
+- [x] `#123` and `owner/repo#123` reference resolution with a link table — P2
+- [x] Cross-references recorded in both timelines — P2
 - [ ] Emoji reactions from a fixed allowlist with idempotent toggling — P2
 - [x] Comment edit and delete permission rules with denied-case coverage — P2
 - [x] Markdown rendering with tables, task lists, strikethrough, autolinks, and fenced code — P2

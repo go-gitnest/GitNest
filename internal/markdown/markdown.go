@@ -62,6 +62,7 @@ import (
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer"
+	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 )
 
@@ -150,29 +151,72 @@ func NewEmbedded() *Renderer {
 // without the second call being served from the cache.
 func NewWithCacheSize(maxSize int) *Renderer {
 	return &Renderer{
-		parser: goldmark.New(
-			// Autolinks are the reason `parser.WithAutoHeadingID` is *not* here: a heading
-			// identifier derived from user text would reach an `id` attribute, which is the
-			// attribute context T-B2 is about. Headings need no identifier for the read
-			// surfaces, and leaving it off removes the context entirely.
-			goldmark.WithExtensions(
-				extension.Table,
-				extension.Strikethrough,
-				extension.TaskList,
-				// Linkify turns a bare URL into a link, which the deliverable names as
-				// "autolinks".
-				extension.Linkify,
-			),
-			// The parser is given a node renderer that escapes raw HTML instead of the
-			// default placeholder. See escapedHTML for why.
-			goldmark.WithRendererOptions(
-				renderer.WithNodeRenderers(util.Prioritized(escapedHTML{}, 100)),
-			),
-		),
+		parser:  newParser(),
 		policy:  sanitizerPolicy(),
 		entries: map[string]*list.Element{},
 		order:   list.New(),
 		maxSize: maxSize,
+	}
+}
+
+func newParser() goldmark.Markdown {
+	return goldmark.New(
+		// Autolinks are the reason `parser.WithAutoHeadingID` is *not* here: a heading
+		// identifier derived from user text would reach an `id` attribute, which is the
+		// attribute context T-B2 is about. Headings need no identifier for the read
+		// surfaces, and leaving it off removes the context entirely.
+		goldmark.WithExtensions(
+			extension.Table,
+			extension.Strikethrough,
+			extension.TaskList,
+			// Linkify turns a bare URL into a link, which the deliverable names as
+			// "autolinks".
+			extension.Linkify,
+		),
+		// The parser is given a node renderer that escapes raw HTML instead of the
+		// default placeholder. See escapedHTML for why.
+		goldmark.WithRendererOptions(
+			renderer.WithNodeRenderers(util.Prioritized(escapedHTML{}, 100)),
+		),
+	)
+}
+
+var proseParser = newParser().Parser()
+
+// WalkProse visits the source spans where an automatic link can be inserted.
+// Use the renderer's Markdown grammar so nested fences, multiline code spans,
+// existing links and lazy continuations of block quotes keep their meaning.
+func WalkProse(source string, visit func(start, end int, quoted bool)) {
+	doc := proseParser.Parse(text.NewReader([]byte(source)))
+	depth := 0
+	var start, end int
+	var quoted bool
+	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		switch n := node.(type) {
+		case *ast.CodeSpan, *ast.Link, *ast.Image, *ast.AutoLink:
+			return ast.WalkSkipChildren, nil
+		case *ast.Blockquote:
+			if entering {
+				depth++
+			} else {
+				depth--
+			}
+		case *ast.Text:
+			if entering {
+				// Goldmark can split ordinary prose at spaces or underscores.
+				if end != n.Segment.Start {
+					if start < end {
+						visit(start, end, quoted)
+					}
+					start = n.Segment.Start
+				}
+				end, quoted = n.Segment.Stop, depth > 0
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	if start < end {
+		visit(start, end, quoted)
 	}
 }
 

@@ -42,6 +42,7 @@ type RecordInput struct {
 	SourceCommentID string
 	// References are the targets the text named, already extracted.
 	References []Reference
+	MentionIDs []string
 	// Written is when the text was written, which is what the row's `created_at` takes. It is passed in
 	// rather than defaulted so that a reference recorded by a later re-parse still belongs where it
 	// appeared in the conversation.
@@ -60,20 +61,30 @@ func (s *Sources) Record(ctx context.Context, input RecordInput) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	deleteStatement := `DELETE FROM issue_references WHERE source_issue_id = $1`
-	args := []any{input.SourceIssueID}
-	if input.SourceCommentID != "" {
-		// A comment's rows are removed by the comment, not by the issue — otherwise editing one comment
-		// would wipe every other comment's references on the same issue.
-		deleteStatement += ` AND source_comment_id = $2`
-		args = append(args, input.SourceCommentID)
-	} else {
-		// The body's rows are the ones with no comment, which is why the null test is explicit: `= NULL`
-		// matches nothing.
-		deleteStatement += ` AND source_comment_id IS NULL`
+	if err := RecordTx(ctx, tx, input); err != nil {
+		return err
 	}
-	if _, err := tx.ExecContext(ctx, deleteStatement, args...); err != nil {
+	return tx.Commit()
+}
+
+// RecordTx replaces both derived sets while the caller holds the source
+// row lock. A stale edit or failed insert therefore cannot change a timeline.
+func RecordTx(ctx context.Context, tx *sql.Tx, input RecordInput) error {
+	commentID := nullString(input.SourceCommentID)
+	const source = ` WHERE source_issue_id = $1 AND source_comment_id IS NOT DISTINCT FROM $2`
+	if _, err := tx.ExecContext(ctx, `DELETE FROM issue_references`+source, input.SourceIssueID, commentID); err != nil {
 		return fmt.Errorf("clear the previous references: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM issue_mentions`+source, input.SourceIssueID, commentID); err != nil {
+		return fmt.Errorf("clear the previous mentions: %w", err)
+	}
+	for _, id := range input.MentionIDs {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO issue_mentions (id, source_issue_id, source_comment_id, user_id, created_at)
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+			newIdentifier(), input.SourceIssueID, commentID, id, input.Written); err != nil {
+			return fmt.Errorf("record a mention: %w", err)
+		}
 	}
 
 	for _, reference := range input.References {
@@ -83,24 +94,24 @@ func (s *Sources) Record(ctx context.Context, input RecordInput) error {
 		if reference.TargetRepositoryID == "" {
 			continue
 		}
-		// **A self-reference is skipped here, and this is where it can be decided.** The migration records
-		// why a `CHECK` cannot express it: the source is an identifier in this table while the target is a
-		// `(repository, number)` pair, so the comparison needs a join. The caller holds both facts, so it
-		// tells us by leaving the identifier empty for a reference that resolves to its own source.
+		// The source number may only have been allocated inside this
+		// transaction. Check it here for both bare and qualified references.
 		if reference.SelfTarget {
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO issue_references
-				(id, source_issue_id, source_comment_id, target_repository_id, target_number, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT DO NOTHING`,
-			newIdentifier(), input.SourceIssueID, nullString(input.SourceCommentID),
-			reference.TargetRepositoryID, reference.Number, input.Written); err != nil {
-			return fmt.Errorf("record a reference to %s: %w", reference.String(), err)
+				(id, source_issue_id, source_comment_id, target_repository_id, target_number, created_at, is_closing)
+			SELECT $1, $2, $3, $4, $5, $6, $7
+			WHERE NOT EXISTS (SELECT 1 FROM issues WHERE id = $2 AND repository_id = $4 AND number = $5)
+			ON CONFLICT ON CONSTRAINT issue_references_source_target_key
+			DO UPDATE SET is_closing = TRUE WHERE EXCLUDED.is_closing`,
+			newIdentifier(), input.SourceIssueID, commentID, reference.TargetRepositoryID,
+			reference.Number, input.Written, reference.Closing && commentID == nil); err != nil {
+			return fmt.Errorf("record a reference: %w", err)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // Incoming is a reference made *to* a target, which is what the target's timeline shows.
@@ -165,6 +176,7 @@ type Outgoing struct {
 	TargetOwner        string
 	TargetRepository   string
 	TargetNumber       int64
+	Closing            bool
 	// SourceCommentID is set when the reference came from a comment.
 	SourceCommentID string
 	CreatedAt       time.Time
@@ -181,6 +193,7 @@ func (s *Sources) Outgoing(ctx context.Context, sourceIssueID string) ([]Outgoin
 		       COALESCE(owner.username, ''),
 		       target_repository.name,
 		       reference.target_number,
+		       reference.is_closing,
 		       COALESCE(reference.source_comment_id::text, ''),
 		       reference.created_at
 		FROM issue_references AS reference
@@ -197,7 +210,7 @@ func (s *Sources) Outgoing(ctx context.Context, sourceIssueID string) ([]Outgoin
 	for rows.Next() {
 		var entry Outgoing
 		if err := rows.Scan(&entry.TargetRepositoryID, &entry.TargetOwner,
-			&entry.TargetRepository, &entry.TargetNumber, &entry.SourceCommentID,
+			&entry.TargetRepository, &entry.TargetNumber, &entry.Closing, &entry.SourceCommentID,
 			&entry.CreatedAt); err != nil {
 			return nil, fmt.Errorf("read an outgoing reference: %w", err)
 		}

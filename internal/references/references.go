@@ -18,12 +18,9 @@
 // text for a stranger, so the rendered HTML **cannot be shared between readers that see different
 // targets**.
 //
-// The design that follows from that is in `Substitute`: the *expensive* part — deciding which spans of
-// the source are references — is **parsed once per distinct text**, and only the cheap part — one access
-// check per reference — runs per reader. The substituted source is then what W2.1's renderer caches, and
-// its cache key is the substituted text rather than the original. A document with no references
-// therefore still has exactly one cache entry shared by everybody, and a document with references has
-// one entry per distinct *set of access outcomes* — a handful, not one per reader.
+// Substitute inserts links into Markdown before sanitization. The renderer
+// caches the substituted text, so two readers share HTML only when they see
+// the same links.
 //
 // # What is deliberately not a reference
 //
@@ -37,6 +34,9 @@ package references
 import (
 	"strconv"
 	"strings"
+
+	"github.com/go-gitnest/GitNest/internal/identity"
+	"github.com/go-gitnest/GitNest/internal/markdown"
 )
 
 // Reference is one issue reference found in a text.
@@ -52,6 +52,9 @@ type Reference struct {
 	Repository string
 	// Number is the target's issue or pull-request number, always at least 1.
 	Number int64
+	// Closing marks an explicit closing keyword in prose. Recording intent
+	// never changes state on its own.
+	Closing bool
 
 	// TargetRepositoryID is the repository the target lives in, which the parser could not know: `#12`
 	// names a repository only in the context of the text it was written in. It is filled in by the caller
@@ -99,134 +102,75 @@ const maxNumberDigits = 19
 // It is a **pure function of the text** — no access decision, no repository — which is what lets the
 // result be reused across readers. See the package comment.
 func Extract(text string) []Reference {
-	var found []Reference
-
-	// The scanner walks lines so it can track fenced blocks and indented code, which are the two
-	// exclusions that span a line boundary.
-	offset := 0
-	inFence := false
-	var fenceChar byte
-	fenceLength := 0
-	previousBlank := true
-	// **Indented code continues across lines, so it needs its own state.** Relying on the
-	// preceding-blank rule alone skipped only the *first* line of a block: the second indented line
-	// follows a non-blank line, so it was scanned as prose and its references were found inside code —
-	// which is exactly the defect the exclusion exists to prevent.
-	inIndentedCode := false
-
-	for offset <= len(text) {
-		line, next := cutLine(text, offset)
-		lineStart := offset
-		offset = next
-
-		trimmed := strings.TrimLeft(line, " \t")
-		indent := line[:len(line)-len(trimmed)]
-
-		// A fence opens or closes on a line whose first non-space characters are three or more of the
-		// same backtick or tilde. The closing run must be at least as long as the opening one and must
-		// carry nothing else, which is CommonMark's rule.
-		//
-		// **The marker's state is assigned to the outer variables, not declared inside the `if`.** An
-		// `if marker, length, ok := fenceMarker(...); ok` form shadows both and leaves the caller's copies
-		// at their zero values — so the opening character was never remembered, every close was compared
-		// against a NUL byte, and **a fence never closed**: everything after the first ``` in a document
-		// was treated as code, and no reference following it was ever found.
-		marker, length, isFence := fenceMarker(trimmed, inFence, fenceChar, fenceLength)
-		if isFence {
-			inFence = !inFence
-			fenceChar, fenceLength = marker, length
-			previousBlank = false
-			continue
-		}
-		if inFence {
-			previousBlank = false
-			continue
-		}
-
-		// Indented code: four spaces or a tab, following a blank line or the document's start, **or
-		// continuing an indented block already open**. The preceding-blank condition is what keeps a list
-		// item's indented continuation from being mistaken for code — CommonMark's own rule, and the
-		// reason a reference inside a nested bullet still resolves.
-		if isIndentedCode(indent, previousBlank || inIndentedCode) {
-			inIndentedCode = true
-			previousBlank = false
-			continue
-		}
-		// A line that is not indented ends any indented block, which is what stops the state from
-		// swallowing the rest of the document.
-		inIndentedCode = false
-		previousBlank = strings.TrimSpace(line) == ""
-
-		// Inline code spans are excluded, and they are found within the line rather than by a regular
-		// expression: a span runs from a backtick run to the next run of the same length, so the scan has
-		// to count backticks.
-		found = append(found, scanLine(line, lineStart, codeSpans(line))...)
-	}
-	return found
+	refs, _ := parse(text)
+	return refs
 }
 
-// codeSpans returns the byte ranges of a line that are inside inline code, as offsets into the line.
-//
-// A span opens with a run of N backticks and closes with the next run of exactly N — CommonMark's rule,
-// and the reason “ `#1` “ is code while “ “#1“ “ is also code.
-func codeSpans(line string) [][2]int {
-	var spans [][2]int
-	index := 0
-	for index < len(line) {
-		if line[index] != '`' {
-			index++
-			continue
-		}
-		openStart := index
-		for index < len(line) && line[index] == '`' {
-			index++
-		}
-		run := index - openStart
-		// The closing run must be exactly as long, which is why the scan counts rather than searching
-		// for a single backtick.
-		closing := -1
-		scan := index
-		for scan < len(line) {
-			if line[scan] != '`' {
-				scan++
+type mention struct {
+	start, end int
+	name       string
+}
+
+func parse(text string) ([]Reference, []mention) {
+	if !strings.ContainsAny(text, "#@") {
+		return nil, nil
+	}
+	var refs []Reference
+	var mentions []mention
+	markdown.WalkProse(text, func(start, end int, quoted bool) {
+		line := text[start:end]
+		refs = append(refs, scanLine(line, start, quoted)...)
+		for i := 0; i < len(line); i++ {
+			if line[i] != '@' || i > 0 && (isWordByte(line[i-1]) || strings.ContainsRune("@/\\", rune(line[i-1]))) {
 				continue
 			}
-			runStart := scan
-			for scan < len(line) && line[scan] == '`' {
-				scan++
+			j := i + 1
+			for j < len(line) && (isWordByte(line[j]) || line[j] == '-') {
+				j++
 			}
-			if scan-runStart == run {
-				closing = runStart
-				break
+			name := line[i+1 : j]
+			if j < len(line) && (line[j] == '/' || line[j] == '@') || identity.ValidateUsername(name) != nil {
+				continue
 			}
+			mentions = append(mentions, mention{start + i, start + j, name})
 		}
-		if closing < 0 {
-			// An unterminated run is not a code span, so the rest of the line is ordinary text.
-			break
-		}
-		spans = append(spans, [2]int{openStart, scan})
-		index = scan
-	}
-	return spans
+	})
+	return refs, mentions
 }
 
-// scanLine finds references in one line, skipping the given inline-code spans.
-//
-// `base` is the line's byte offset in the whole text, so a returned reference's positions are absolute.
-func scanLine(line string, base int, code [][2]int) []Reference {
+// A closing verb governs only its immediately following reference. A colon
+// after the verb is optional. Quoted examples are links, never instructions.
+func closingKeyword(prefix string) bool {
+	trimmed := strings.TrimRight(prefix, " \t")
+	if len(trimmed) == len(prefix) {
+		return false
+	}
+	trimmed = strings.TrimSuffix(trimmed, ":")
+	start := strings.LastIndexAny(trimmed, " \t(,;:") + 1
+	switch strings.ToLower(trimmed[start:]) {
+	case "close", "closes", "closed", "fix", "fixes", "fixed", "resolve", "resolves", "resolved":
+		return true
+	}
+	return false
+}
+
+func scanLine(line string, base int, quoted bool) []Reference {
 	var found []Reference
 	// previousEnd is where the last reference found on this line ended, which is what lets `#1#2` be read
 	// as two references: the `1` before the second `#` belongs to the first, so it is not a word the
 	// second is glued to.
 	previousEnd := -1
 
+	var quote byte
 	for index := 0; index < len(line); index++ {
-		if inSpan(code, index) {
-			// Skip to the end of the span rather than testing each byte.
-			index = spanEnd(code, index) - 1
-			continue
+		if c := line[index]; c == '"' || c == '\'' {
+			if quote == c {
+				quote = 0
+			} else if quote == 0 && (index == 0 || !isWordByte(line[index-1])) {
+				quote = c
+			}
 		}
-		if line[index] != '#' {
+		if line[index] != '#' || index > 0 && line[index-1] == '\\' {
 			continue
 		}
 		// A `#` must be followed by at least one digit.
@@ -239,7 +183,7 @@ func scanLine(line string, base int, code [][2]int) []Reference {
 		// `owner/repo#123` reference — the byte before the `#` there is the repository name's last
 		// letter, so `alice/other#5` looked like `abc#1`. The two cases are told apart by whether a
 		// name/repo pair precedes the `#`, so that question is answered first.
-		owner, repository, nameStart := readOwnerRepo(line, index, code)
+		owner, repository, nameStart := readOwnerRepo(line, index)
 
 		if owner == "" && index > 0 && index != previousEnd && isWordByte(line[index-1]) {
 			// A bare `#` glued to a word is text rather than a reference: `abc#1`. The `index !=
@@ -270,6 +214,7 @@ func scanLine(line string, base int, code [][2]int) []Reference {
 			reference.Owner, reference.Repository = owner, repository
 			reference.Start = base + nameStart
 		}
+		reference.Closing = !quoted && quote == 0 && closingKeyword(line[:reference.Start-base])
 		found = append(found, reference)
 		previousEnd = index + 1 + digits
 	}
@@ -280,7 +225,7 @@ func scanLine(line string, base int, code [][2]int) []Reference {
 //
 // `hashIndex` is the `#`'s position in the line. The returned `start` is where the owner name begins, so
 // the caller can extend the reference's span to cover the whole form.
-func readOwnerRepo(line string, hashIndex int, code [][2]int) (owner, repository string, start int) {
+func readOwnerRepo(line string, hashIndex int) (owner, repository string, start int) {
 	end := hashIndex
 	if end == 0 {
 		return "", "", 0
@@ -289,9 +234,6 @@ func readOwnerRepo(line string, hashIndex int, code [][2]int) (owner, repository
 	// The repository name runs backwards until the `/`.
 	slash := -1
 	for index := end - 1; index >= 0; index-- {
-		if inSpan(code, index) {
-			return "", "", 0
-		}
 		if line[index] == '/' {
 			slash = index
 			break
@@ -307,9 +249,6 @@ func readOwnerRepo(line string, hashIndex int, code [][2]int) (owner, repository
 	// The owner name runs backwards from the `/` until a byte that cannot be one.
 	nameStart := slash
 	for index := slash - 1; index >= 0; index-- {
-		if inSpan(code, index) {
-			return "", "", 0
-		}
 		if !isNameByte(line[index]) {
 			break
 		}
@@ -413,90 +352,4 @@ func isNameByte(character byte) bool {
 		return true
 	}
 	return false
-}
-
-// inSpan reports whether an offset is inside one of the line's code spans.
-func inSpan(spans [][2]int, offset int) bool {
-	for _, span := range spans {
-		if offset >= span[0] && offset < span[1] {
-			return true
-		}
-	}
-	return false
-}
-
-// spanEnd returns the end of the span containing an offset, or the offset itself.
-func spanEnd(spans [][2]int, offset int) int {
-	for _, span := range spans {
-		if offset >= span[0] && offset < span[1] {
-			return span[1]
-		}
-	}
-	return offset
-}
-
-// cutLine splits off one line, returning the line without its terminator and the next offset.
-//
-// Both line endings are handled, because a repository may be written with either and a reference must be
-// found whichever it is.
-func cutLine(text string, offset int) (line string, next int) {
-	if offset >= len(text) {
-		return "", offset + 1
-	}
-	if index := strings.IndexByte(text[offset:], '\n'); index >= 0 {
-		end := offset + index
-		return strings.TrimSuffix(text[offset:end], "\r"), end + 1
-	}
-	return strings.TrimSuffix(text[offset:], "\r"), len(text) + 1
-}
-
-// fenceMarker reports whether a line opens or closes a fenced code block.
-//
-// `inFence` says whether one is already open, so a closing marker is recognised as a close rather than a
-// new open, and `openChar`/`openLength` are the opening run's, because CommonMark requires the closing
-// run to be the same character and at least as long.
-func fenceMarker(line string, inFence bool, openChar byte, openLength int) (char byte, length int, isFence bool) {
-	if line == "" {
-		return openChar, openLength, false
-	}
-	character := line[0]
-	if character != '`' && character != '~' {
-		return openChar, openLength, false
-	}
-	run := 0
-	for run < len(line) && line[run] == character {
-		run++
-	}
-	if run < 3 {
-		return openChar, openLength, false
-	}
-	if inFence {
-		// A closing fence must be the same character, at least as long, and carry nothing else.
-		if character != openChar || run < openLength {
-			return openChar, openLength, false
-		}
-		if strings.TrimSpace(line[run:]) != "" {
-			return openChar, openLength, false
-		}
-		return character, run, true
-	}
-	// An opening fence may carry an info string, so anything after the run is allowed.
-	return character, run, true
-}
-
-// isIndentedCode reports whether a line begins an indented code block.
-//
-// `previousBlank` is whether the line before it was blank — or whether this is the document's first line,
-// which counts as blank. Requiring it is CommonMark's rule, and the reason a list item's indented
-// continuation is prose rather than code: without it, every reference inside a nested bullet would be
-// skipped.
-func isIndentedCode(indent string, previousBlank bool) bool {
-	if indent == "" {
-		return false
-	}
-	// A tab is one indentation step, so it counts on its own.
-	if strings.Contains(indent, "\t") {
-		return previousBlank
-	}
-	return len(indent) >= 4 && previousBlank
 }

@@ -69,7 +69,7 @@ The decided exclusions are the mobile app, GitHub's own Codespaces, Advanced Sec
 ## Requirements
 
 - Go 1.26 or newer
-- PostgreSQL 14 or newer, or Docker to run the development database in `compose.yaml`
+- PostgreSQL 15 or newer (migrations 0011 and 0012 use `UNIQUE NULLS NOT DISTINCT`), or Docker to run the development database in `compose.yaml`
 - Node.js is not needed yet; the React app has not been added
 
 ## Local PostgreSQL

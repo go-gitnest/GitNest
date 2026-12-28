@@ -727,7 +727,8 @@ restricted command dispatch. API stability rules for the surfaces introduced her
 
 ### W2.6 Mentions, references, and timeline
 
-- **Status:** not started
+- **Status:** partly implemented. Issue and comment references, mention resolution, the timeline
+  and closing intent are implemented. Notification delivery awaits W2.13.
 - **Deliverable:** `@user` mentions resolved against accounts with read access; `#123` and
   `owner/repo#123` reference resolution with a link table; cross-references recorded in both timelines;
   and the issue timeline itself.
@@ -738,8 +739,21 @@ restricted command dispatch. API stability rules for the surfaces introduced her
   [03-pull-requests.md](03-pull-requests.md) depends on: "keywords inside code blocks or quotes do not
   close issues", and a linked issue in another repository closes "only when the actor had write access
   there, otherwise the link is recorded without a state change".
-- **Note (inferred):** the workstream title names mentions, references, and the timeline; the closing-keyword
-  behaviour is established by phase 3's dependency on it rather than by the title.
+- **Delivered** — `internal/references` uses Markdown prose spans. Issue and comment writes replace
+  links and eligible mention recipients in the source transaction, including comment soft deletion.
+  Migration 0012 extends 0011. Existing text renders immediately and gets indexed on its next body edit.
+  Only active accounts with read access resolve. W2.13 must recheck access before delivery.
+- The issue page and `GET /api/v1/repos/{owner}/{repo}/issues/{number}/timeline` combine state
+  changes, comments and both directions of each link. The service checks visibility before pagination.
+- **Closing keywords** — `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`,
+  `resolved` are case-insensitive and accept an optional colon before the following reference.
+  Code and quotes cannot close issues. Saves only record intent. `issues.Service.ApplyClosingReferences`
+  checks current write access and leaves denied targets linked. W3.18 owns invoking it on a default-branch
+  merge and attributing the close to the pull request.
+- **Parity evidence** — `TestBodyAndCommentLinksFollowTheirSource` covers persistence and rollback.
+  `TestIssueTimelineRespectsBothRepositories` verifies both timelines and private link filtering in the
+  browser and API. `TestRecordedClosingIntentUsesCurrentWriteAccess` verifies the audited close.
+- **Verification** — `gofmt`, `go vet ./...`, `go test ./...` and `go test -race ./...` with PostgreSQL 16 passed.
 
 ### W2.7 Reactions
 
@@ -892,7 +906,7 @@ restricted command dispatch. API stability rules for the surfaces introduced her
 > `reviews`, `review_threads`, `review_comments` — and
 > [urls-and-identifiers.md](../architecture/urls-and-identifiers.md) sections 2.4 and 3 for the routes and
 > API paths. **The migration ledger is the accurate record of what exists:** `0007_issues`, `0008_issue_comments`,
-> `0009_labels`, `0010_milestones`.
+> `0009_labels`, `0010_milestones`, `0011_issue_references`, `0012_issue_mentions_and_closing`.
 
 ## Security notes
 

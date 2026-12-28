@@ -524,6 +524,9 @@ func (unknownEmptyService) Get(context.Context, issues.GetInput) (issues.Issue, 
 func (unknownEmptyService) List(context.Context, issues.ListInput) (issues.Page, error) {
 	return issues.Page{}, nil
 }
+func (unknownEmptyService) Timeline(context.Context, issues.TimelineInput) (issues.TimelinePage, error) {
+	return issues.TimelinePage{}, nil
+}
 func (unknownEmptyService) Edit(context.Context, issues.EditInput) (issues.Issue, error) {
 	return issues.Issue{}, issues.ErrNotFound
 }

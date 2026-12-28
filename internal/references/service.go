@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/go-gitnest/GitNest/internal/identity"
 	"github.com/go-gitnest/GitNest/internal/repository"
@@ -47,6 +48,7 @@ type Owners interface {
 // Access resolves a repository for a reader. It is satisfied by *repository.Service.
 type Access interface {
 	Resolve(ctx context.Context, viewer repository.Principal, ownerID, name string) (repository.Repository, repository.Level, error)
+	Require(ctx context.Context, viewer repository.Principal, repoID string, required repository.Level) (repository.Repository, repository.Level, error)
 }
 
 // Service resolves references through the shared decision.
@@ -98,47 +100,56 @@ func (s *Service) resolve(ctx context.Context, actor Actor, owner, name string, 
 		return Target{Href: href(local.OwnerName, local.RepositoryName, number)}, true
 	}
 
-	if s.owners == nil || s.repositories == nil {
-		return Target{}, false
-	}
-	ownerAccount, err := s.owners.OwnerByUsername(ctx, owner)
-	if err != nil {
-		// An unknown owner and an unreadable repository are the same answer, so a caller cannot tell them
-		// apart — see the comment on the type. `identity.ErrInvalidCredentials` is what the lookup reports
-		// for a name no account holds.
-		return Target{}, false
-	}
-
-	principal := repository.Principal{}
+	principal := repository.Anonymous()
 	if actor.AccountID != "" {
 		principal = repository.User(actor.AccountID, actor.IsAdmin)
 	}
-	found, level, err := s.repositories.Resolve(ctx, principal, ownerAccount.ID, name)
-	if err != nil {
-		if !errors.Is(err, repository.ErrNotFound) && !errors.Is(err, repository.ErrForbidden) {
-			// An unexpected failure is reported as invisible rather than propagated: §7's rule is about
-			// what renders, and a reference that cannot be resolved must not break the page it is on —
-			// which would turn a database blip into an error page for content that is otherwise readable.
-			return Target{}, false
-		}
+	found, err := s.lookup(ctx, principal, owner, name)
+	if err != nil || found.ID == "" {
 		return Target{}, false
 	}
-	if !level.Allows(repository.LevelRead) {
-		return Target{}, false
-	}
-	// The href is built from the owner and repository names as they were **written**.
-	//
-	// That is correct here rather than a shortcut, and the reason is in §6.1: "routes are matched with
-	// ASCII case folding for owner and repository segments", so `/Alice/Repo#1` links to `/Alice/...` and
-	// the router reaches the same page the canonical `/alice/...` does. A canonical name would need a
-	// second read of the account row, which the lookup this call already made does not return — and
-	// spending a query per reference to change only the spelling of a URL that resolves either way is not
-	// worth it.
-	//
-	// The **repository** name is the resolved row's rather than the written one, because the row is what
-	// established the repository exists and it is already in hand, so there is no reason to repeat a
-	// spelling that might not be the stored one.
 	return Target{Href: href(owner, found.Name, number)}, true
+}
+
+// A missing or unreadable target is ordinary text. Propagate unexpected
+// errors to writers so a failed lookup cannot erase an existing relationship.
+func invisible(err error) bool {
+	return errors.Is(err, identity.ErrInvalidCredentials) ||
+		errors.Is(err, repository.ErrNotFound) || errors.Is(err, repository.ErrForbidden)
+}
+
+func (s *Service) lookup(ctx context.Context, actor repository.Principal, owner, name string) (repository.Repository, error) {
+	if s.owners == nil || s.repositories == nil {
+		return repository.Repository{}, nil
+	}
+	account, err := s.owners.OwnerByUsername(ctx, owner)
+	if err == nil {
+		var found repository.Repository
+		var level repository.Level
+		found, level, err = s.repositories.Resolve(ctx, actor, account.ID, name)
+		if err == nil && level.Allows(repository.LevelRead) {
+			return found, nil
+		}
+	}
+	if invisible(err) {
+		return repository.Repository{}, nil
+	}
+	return repository.Repository{}, err
+}
+
+func (s *Service) recipient(ctx context.Context, repositoryID, name string) (identity.User, error) {
+	account, err := s.owners.OwnerByUsername(ctx, name)
+	if err == nil && account.Status == identity.StatusActive && account.ID != "" {
+		principal := repository.User(account.ID, account.IsAdmin)
+		_, _, err = s.repositories.Require(ctx, principal, repositoryID, repository.LevelRead)
+		if err == nil {
+			return account, nil
+		}
+	}
+	if invisible(err) {
+		return identity.User{}, nil
+	}
+	return identity.User{}, err
 }
 
 // Local is the repository the referencing text lives in, which a same-repository reference resolves
@@ -147,6 +158,9 @@ func (s *Service) resolve(ctx context.Context, actor Actor, owner, name string, 
 // It is passed per call rather than held on the service, because one service serves every repository and a
 // field would have to be mutated per request — which is a race and a wrong answer waiting to happen.
 type Local struct {
+	RepositoryID   string
+	IssueNumber    int64
+	BasePath       string
 	OwnerName      string
 	RepositoryName string
 }
@@ -164,3 +178,81 @@ func href(owner, repositoryName string, number int64) string {
 // Marker is the text this package searches for. It is exported for a caller that needs the same
 // convention, so the two cannot disagree.
 const Marker = "#"
+
+// Links is the set to persist with one issue body or comment. A recipient
+// is eligible at the time of writing. Delivery must recheck access.
+type Links struct {
+	References []Reference
+	MentionIDs []string
+}
+
+// Prepare runs after the issue or comment service has authorized the write.
+func (s *Service) Prepare(ctx context.Context, actor repository.Principal, repositoryID, body string) (Links, error) {
+	if s == nil {
+		return Links{}, nil
+	}
+	links, _, err := s.resolveBody(ctx, actor, Local{RepositoryID: repositoryID}, body)
+	return links, err
+}
+
+// Linkify resolves the original Markdown for this reader on every request.
+// The result is still untrusted Markdown and must go through markdown.Renderer.
+func (s *Service) Linkify(ctx context.Context, actor repository.Principal, local Local, body string) string {
+	_, spans, err := s.resolveBody(ctx, actor, local, body)
+	if err != nil {
+		return body
+	}
+	return substitute(body, spans)
+}
+
+func (s *Service) resolveBody(ctx context.Context, actor repository.Principal, local Local, body string) (Links, []span, error) {
+	var links Links
+	var spans []span
+	refs, mentions := parse(body)
+	// Caches last only for this document. One repeated name costs one lookup.
+	repos := make(map[string]repository.Repository)
+	for _, ref := range refs {
+		owner, name := local.OwnerName, local.RepositoryName
+		ref.TargetRepositoryID = local.RepositoryID
+		if !ref.SameRepository() {
+			key := strings.ToLower(ref.Owner + "/" + ref.Repository)
+			target, ok := repos[key]
+			if !ok {
+				var err error
+				target, err = s.lookup(ctx, actor, ref.Owner, ref.Repository)
+				if err != nil {
+					return Links{}, nil, err
+				}
+				repos[key] = target
+			}
+			owner, name, ref.TargetRepositoryID = ref.Owner, target.Name, target.ID
+		}
+		if ref.TargetRepositoryID == "" || ref.TargetRepositoryID == local.RepositoryID && ref.Number == local.IssueNumber {
+			continue
+		}
+		links.References = append(links.References, ref)
+		if local.RepositoryName != "" {
+			spans = append(spans, span{ref.Start, ref.End, local.BasePath + href(owner, name, ref.Number)})
+		}
+	}
+	users := make(map[string]string)
+	for _, m := range mentions {
+		key := identity.FoldName(m.name)
+		login, ok := users[key]
+		if !ok {
+			user, err := s.recipient(ctx, local.RepositoryID, m.name)
+			if err != nil {
+				return Links{}, nil, err
+			}
+			login = user.Username
+			users[key] = login
+			if user.ID != "" {
+				links.MentionIDs = append(links.MentionIDs, user.ID)
+			}
+		}
+		if login != "" && local.RepositoryName != "" {
+			spans = append(spans, span{m.start, m.end, local.BasePath + "/" + login})
+		}
+	}
+	return links, spans, nil
+}

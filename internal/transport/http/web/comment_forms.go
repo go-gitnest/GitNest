@@ -171,7 +171,8 @@ func (h *Handler) commentSection(c requestContext, view *resolved, issue issues.
 		// **A deleted comment's body is empty**, because the deletion cleared it, so there is nothing
 		// to render and nothing to leak. The tombstone keeps the position.
 		if !comment.Deleted {
-			row.Body = h.markdown.Render(comment.Body)
+			row.Body = h.issueMarkdown(c, view, issue.Number, comment.Body)
+			row.EditBody = comment.Body
 		}
 		if comment.EditedAt != nil {
 			row.EditedAt = formatPageTime(*comment.EditedAt)
@@ -202,7 +203,7 @@ func (h *Handler) commentHistory(c requestContext, view *resolved, issue issues.
 	for _, revision := range history {
 		rendered = append(rendered, commentRevisionView{
 			Revision:   revision.Revision,
-			Body:       h.markdown.Render(revision.Body),
+			Body:       h.issueMarkdown(c, view, issue.Number, revision.Body),
 			EditorName: revision.EditorName,
 			CreatedAt:  formatPageTime(revision.CreatedAt),
 		})

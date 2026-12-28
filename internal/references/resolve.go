@@ -1,7 +1,9 @@
 package references
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -75,54 +77,45 @@ func Anonymous() Actor { return Actor{} }
 // the substituted text: the parser and sanitizer still see Markdown, and a document whose references all
 // resolve the same way for two readers produces the same substituted text and therefore one cache entry.
 // See the package comment for why this is the design rather than a compromise.
-//
-// # What it deliberately does not do
-//
-// It does not escape the substituted link's title or URL, because **both are constructed, never copied**:
-// the URL is built from a resolved `owner/repo` and an integer, and the title is the reference's own
-// written form, which the parser produced from a restricted grammar. A caller that later adds a
-// user-controlled value to either must escape it, and this comment is the warning.
 func Substitute(ctx context.Context, resolver Resolver, actor Actor, text string, references []Reference) string {
-	if resolver == nil || len(references) == 0 {
+	if resolver == nil {
 		return text
 	}
+	var spans []span
+	for _, ref := range references {
+		if target, ok := resolver.Resolve(ctx, actor, ref.Owner, ref.Repository, ref.Number); ok {
+			spans = append(spans, span{ref.Start, ref.End, target.Href})
+		}
+	}
+	return substitute(text, spans)
+}
 
-	// Substitution walks **forwards with a cursor**, reading from the original text and writing into a
-	// fresh builder. That is what makes the offsets safe: a forward loop that edited in place would shift
-	// every later reference the moment an earlier one grew, which is the problem the recorded positions
-	// exist to avoid — and building a new string sidesteps it entirely.
-	//
-	// **An earlier version walked backwards and appended, which produced the whole document in reverse.**
-	// The offsets were right and the order was wrong, so it was visibly broken rather than subtly — which
-	// is the one mercy of getting this wrong.
+type span struct {
+	start, end int
+	href       string
+}
+
+func substitute(text string, spans []span) string {
+	if len(spans) == 0 {
+		return text
+	}
+	slices.SortFunc(spans, func(a, b span) int { return cmp.Compare(a.start, b.start) })
 	var builder strings.Builder
 	builder.Grow(len(text))
-
 	cursor := 0
-	for _, reference := range references {
-		if reference.Start < cursor || reference.Start < 0 || reference.End > len(text) {
-			// A reference that overlaps one already written, or that lies outside the text, is skipped
-			// rather than allowed to corrupt the output.
+	for _, s := range spans {
+		if s.start < cursor || s.end <= s.start || s.end > len(text) {
 			continue
 		}
-
-		target, visible := resolver.Resolve(ctx, actor, reference.Owner, reference.Repository, reference.Number)
-
-		// Everything between the previous reference and this one is copied byte for byte.
-		builder.WriteString(text[cursor:reference.Start])
-
-		if visible {
-			builder.WriteString("[" + escapeLinkText(reference.String()) + "](" +
-				escapeDestination(target.Href) + ")")
-		} else {
-			// **An invisible reference keeps its own text.** §7 requires that it render as plain text,
-			// so nothing is removed and no placeholder is inserted.
-			builder.WriteString(reference.String())
+		builder.WriteString(text[cursor:s.start])
+		// Do not turn punctuation before an automatic link into an image.
+		if s.start > 0 && text[s.start-1] == '!' {
+			builder.WriteString(" ")
 		}
-		cursor = reference.End
+		builder.WriteString("[" + escapeLinkText(text[s.start:s.end]) + "](" + escapeDestination(s.href) + ")")
+		cursor = s.end
 	}
 	builder.WriteString(text[cursor:])
-
 	return builder.String()
 }
 

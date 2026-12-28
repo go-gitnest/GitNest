@@ -103,17 +103,16 @@
   </section>
   {{ end }}
 
-  <h2>{{ T "issues.history" }}</h2>
-  {{- /*
-    The history is the audit ledger, which is the only record of a state change: there is no separate
-    revision table, because two records of one change drift. The records have no foreign key to the
-    issue, so this history survives the issue's own deletion.
-  */ -}}
-  {{ if .History }}
+  <h2 id="timeline">{{ T "issues.history" }}</h2>
+  {{ if .TimelineError }}
+  <p role="alert">{{ T "issues.timeline_error" }}</p>
+  {{ else if .History }}
   <ol>
     {{ range .History }}
     <li>
       <span>{{ .Action }}</span>
+      {{ if .Href }}<a href="{{ .Href }}">{{ .Label }}</a>{{ end }}
+      {{ if .CommentNumber }}<a href="{{ .CommentHref }}">{{ T "issues.comment_number" .CommentNumber }}</a>{{ end }}
       {{ if .ActorName }}<span>{{ .ActorName }}</span>{{ end }}
       <time datetime="{{ .At }}">{{ .At }}</time>
       {{ if .Transition }}<span>{{ .Transition }}</span>{{ end }}
@@ -123,6 +122,8 @@
   {{ else }}
   <p>{{ T "issues.no_history" }}</p>
   {{ end }}
+  {{ if .Earlier }}<a href="{{ .Earlier }}">{{ T "issues.earlier" }}</a>{{ end }}
+  {{ if .Later }}<a href="{{ .Later }}">{{ T "issues.later" }}</a>{{ end }}
 
   <h2>{{ T "milestones.on_issue" }}</h2>
   {{- /*

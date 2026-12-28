@@ -30,8 +30,10 @@ import (
 // and otherwise reports the domain error the test set, so the status mapping is what gets
 // asserted.
 type fakeIssueService struct {
-	issue issues.Issue
-	page  issues.Page
+	issue         issues.Issue
+	page          issues.Page
+	timeline      issues.TimelinePage
+	timelineInput issues.TimelineInput
 
 	createErr, getErr, listErr, editErr, stateErr, deleteErr error
 
@@ -61,6 +63,11 @@ func (f *fakeIssueService) Get(_ context.Context, input issues.GetInput) (issues
 		return issues.Issue{}, issues.ErrNotFound
 	}
 	return f.issue, nil
+}
+
+func (f *fakeIssueService) Timeline(_ context.Context, input issues.TimelineInput) (issues.TimelinePage, error) {
+	f.timelineInput = input
+	return f.timeline, f.getErr
 }
 
 func (f *fakeIssueService) List(_ context.Context, input issues.ListInput) (issues.Page, error) {
@@ -216,6 +223,25 @@ func (h *issueHarness) base() string {
 
 // one is the path of one issue.
 func (h *issueHarness) one(number string) string { return h.base() + "/" + number }
+
+func TestTimelineRouteUsesIssueAccessAndPagination(t *testing.T) {
+	h := newIssueHarness(t, repository.LevelRead)
+	h.issues.timeline = issues.TimelinePage{HasMore: true, Events: []issues.TimelineEvent{
+		{Action: issues.CrossReferenced, Owner: "alice", Repository: "other", Number: 9},
+	}}
+	path := h.one("1") + "/timeline"
+	rec := h.do(http.MethodGet, path+"?page=2&per_page=1", "", authenticated())
+	input := h.issues.timelineInput
+	if rec.Code != 200 || input.Page != 2 || input.PerPage != 1 || input.RepositoryID != h.row.ID ||
+		input.Number != 1 || input.Actor.UserID != h.ownerID || !strings.Contains(rec.Header().Get("Link"), `rel="next"`) ||
+		!strings.Contains(rec.Body.String(), `"source":{"repository":"alice/other","number":9}`) {
+		t.Fatalf("timeline = %d %s, input %+v", rec.Code, rec.Body, input)
+	}
+	h.issues.getErr = issues.ErrNotFound
+	if rec := h.do(http.MethodGet, path, "", authenticated()); rec.Code != 404 || strings.Contains(rec.Body.String(), "alice/other") {
+		t.Fatalf("denied timeline = %d %s", rec.Code, rec.Body)
+	}
+}
 
 // decodeIssue reads an issue response.
 func decodeIssue(t *testing.T, recorder *httptest.ResponseRecorder) map[string]any {
