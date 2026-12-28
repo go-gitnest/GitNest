@@ -123,7 +123,9 @@ type Handler struct {
 	// labels serves the label list and the issue page's label section. Nil on the same terms.
 	labels LabelService
 	// milestones serves the milestone list and the issue page's milestone section. Nil on the same terms.
-	milestones MilestoneService
+	milestones        MilestoneService
+	organizations     OrganizationReadService
+	organizationRepos OrganizationRepositoryService
 }
 
 // statusCarrier is implemented by a page that must answer with a status other than 200.
@@ -203,7 +205,7 @@ func NewHandler(repositories RepositoryService, content ContentReader, owners Ow
 }
 
 // renderablePages are the templates that define a `content` block.
-var renderablePages = []string{"overview.html", "tree.html", "file.html", "commits.html", "issues.html", "issue.html", "issue_new.html", "labels.html", "milestones.html", "error.html"}
+var renderablePages = []string{"overview.html", "tree.html", "file.html", "commits.html", "issues.html", "issue.html", "issue_new.html", "labels.html", "milestones.html", "organization.html", "organization_new.html", "error.html"}
 
 // prefixEach prefixes each template name with its directory.
 func prefixEach(names []string) []string {
@@ -270,6 +272,14 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	if h.milestones != nil {
 		mux.HandleFunc("GET /{owner}/{repo}/milestones", h.milestoneList)
 		mux.HandleFunc("GET /{owner}/{repo}/milestone/{number}", h.milestoneList)
+	}
+	if h.organizations != nil {
+		mux.HandleFunc("GET /orgs/{org}", h.organizationProfile)
+		mux.HandleFunc("GET /orgs/{org}/people", h.organizationMembers)
+		mux.HandleFunc("GET /organizations/new", h.organizationNew)
+		if h.csrf != nil {
+			mux.HandleFunc("POST /organizations/new", h.organizationCreate)
+		}
 	}
 
 	// The mutations are registered whenever both a service and a token issuer exist, because a
@@ -431,7 +441,20 @@ func (c requestContext) resolve(required repository.Level) (*resolved, bool) {
 	}
 
 	viewer := c.viewer()
-	row, level, err := c.handler.repositories.Resolve(c.request.Context(), viewer, owner.ID, name)
+	var row repository.Repository
+	var level repository.Level
+	if owner.IsOrganization {
+		resolver, found := c.handler.repositories.(interface {
+			ResolveOrganization(context.Context, repository.Principal, string, string) (repository.Repository, repository.Level, error)
+		})
+		if !found {
+			c.notFound()
+			return nil, false
+		}
+		row, level, err = resolver.ResolveOrganization(c.request.Context(), viewer, owner.ID, name)
+	} else {
+		row, level, err = c.handler.repositories.Resolve(c.request.Context(), viewer, owner.ID, name)
+	}
 	if err != nil {
 		if !errors.Is(err, repository.ErrNotFound) {
 			c.unavailable()

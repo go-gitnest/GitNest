@@ -22,12 +22,15 @@ const (
 // Password material is deliberately absent: this type is passed to transports
 // and rendered in responses, and a stored hash must never travel with it.
 type User struct {
-	ID        string
-	Username  string
-	Email     string
-	Status    Status
-	IsAdmin   bool
-	CreatedAt time.Time
+	ID       string
+	Username string
+	Email    string
+	Status   Status
+	IsAdmin  bool
+	// IsOrganization marks the owner-segment view returned by the composite
+	// owner resolver. Organization identities are never login principals.
+	IsOrganization bool
+	CreatedAt      time.Time
 }
 
 // Session describes a signed-in browser session. The raw token and the CSRF

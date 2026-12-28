@@ -111,6 +111,12 @@ const (
 	ActionIssueReopened    = "issue.reopened"
 	ActionIssueDeleted     = "issue.deleted"
 	ActionIssueTransferred = "issue.transferred"
+
+	ActionOrganizationCreated           = "org.created"
+	ActionOrganizationProfileUpdated    = "org.profile_updated"
+	ActionOrganizationMemberAdded       = "org.member_added"
+	ActionOrganizationMemberRemoved     = "org.member_removed"
+	ActionOrganizationMemberRoleChanged = "org.member_role_changed"
 )
 
 // ActorKind is the kind of principal that acted.
@@ -149,6 +155,8 @@ const (
 	ScopeLabel ScopeType = "label"
 	// ScopeMilestone is a change to one milestone.
 	ScopeMilestone ScopeType = "milestone"
+	// ScopeOrganization is an organization-scoped audit record.
+	ScopeOrganization ScopeType = "organization"
 )
 
 // SubjectType names the kind of thing that changed.
@@ -235,7 +243,7 @@ func (e Event) Validate() error {
 		if e.ScopeID != "" {
 			return errors.New("an instance-scoped audit record must not name a scope")
 		}
-	case ScopeAccount, ScopeRepository, ScopeIssue, ScopeComment, ScopeLabel, ScopeMilestone:
+	case ScopeAccount, ScopeRepository, ScopeIssue, ScopeComment, ScopeLabel, ScopeMilestone, ScopeOrganization:
 		if e.ScopeID == "" {
 			return errors.New("a scoped audit record needs its scope")
 		}

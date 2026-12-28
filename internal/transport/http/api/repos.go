@@ -339,7 +339,20 @@ func resolveRepository(
 		principal = repository.User(user.ID, user.IsAdmin)
 	}
 
-	row, level, err := repositories.Resolve(r.Context(), principal, owner.ID, name)
+	var row repository.Repository
+	var level repository.Level
+	if owner.IsOrganization {
+		orgResolver, ok := repositories.(interface {
+			ResolveOrganization(context.Context, repository.Principal, string, string) (repository.Repository, repository.Level, error)
+		})
+		if !ok {
+			writeAPINotFound(w)
+			return repository.Repository{}, identity.User{}, repository.LevelNone, false
+		}
+		row, level, err = orgResolver.ResolveOrganization(r.Context(), principal, owner.ID, name)
+	} else {
+		row, level, err = repositories.Resolve(r.Context(), principal, owner.ID, name)
+	}
 	if err != nil {
 		if !errors.Is(err, repository.ErrNotFound) {
 			writeDomainError(w, err)

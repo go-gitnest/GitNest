@@ -33,7 +33,7 @@ const auditSchemaCheckSQL = `
 //
 // The folded name is deliberately absent: it is a lookup key, never a value a
 // caller needs, and leaving it out keeps the scan and the projection in step.
-const repositoryColumns = `id, owner_id, name, description, visibility,
+const repositoryColumns = `id, COALESCE(owner_id::text, ''), COALESCE(organization_id::text, ''), name, description, visibility,
 	COALESCE(default_branch, ''), storage_id, archived_at IS NOT NULL, created_at, updated_at`
 
 // PostgresStore persists repositories in PostgreSQL.
@@ -50,10 +50,10 @@ func NewPostgresStore(db *sql.DB) *PostgresStore {
 func (s *PostgresStore) Create(ctx context.Context, newRepository New, event audit.Event) (Repository, error) {
 	return s.change(ctx, event, "create the repository", func(tx *sql.Tx) (Repository, error) {
 		found, err := scanRepository(tx.QueryRowContext(ctx, `
-			INSERT INTO repositories (id, owner_id, name, name_folded, description, visibility, storage_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			INSERT INTO repositories (id, owner_id, organization_id, name, name_folded, description, visibility, storage_id)
+			VALUES ($1, NULLIF($2, '')::uuid, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8)
 			RETURNING `+repositoryColumns,
-			newRepository.ID, newRepository.OwnerID, newRepository.Name, newRepository.NameFolded,
+			newRepository.ID, newRepository.OwnerID, newRepository.OrganizationID, newRepository.Name, newRepository.NameFolded,
 			newRepository.Description, string(newRepository.Visibility), newRepository.StorageID,
 		))
 		if err != nil {
@@ -92,6 +92,23 @@ func (s *PostgresStore) FindByOwnerAndFoldedName(ctx context.Context, ownerID, n
 	}
 	if err != nil {
 		return Repository{}, fmt.Errorf("find the repository: %w", err)
+	}
+	return found, nil
+}
+
+// FindByOrganizationAndFoldedName resolves a repository in an organization namespace.
+func (s *PostgresStore) FindByOrganizationAndFoldedName(ctx context.Context, organizationID, nameFolded string) (Repository, error) {
+	if err := s.requireSchema(ctx); err != nil {
+		return Repository{}, err
+	}
+	found, err := scanRepository(s.db.QueryRowContext(ctx,
+		"SELECT "+repositoryColumns+" FROM repositories WHERE organization_id = $1 AND name_folded = $2",
+		organizationID, nameFolded))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Repository{}, ErrNotFound
+	}
+	if err != nil {
+		return Repository{}, fmt.Errorf("find the organization repository: %w", err)
 	}
 	return found, nil
 }
@@ -209,9 +226,12 @@ func (s *PostgresStore) ListVisible(ctx context.Context, query ListQuery) ([]Rep
 		return nil, err
 	}
 
-	var ownerID, viewerID any
+	var ownerID, organizationID, viewerID any
 	if query.OwnerID != "" {
 		ownerID = query.OwnerID
+	}
+	if query.OrganizationID != "" {
+		organizationID = query.OrganizationID
 	}
 	if !query.Viewer.IsAnonymous() {
 		viewerID = query.Viewer.UserID
@@ -221,20 +241,27 @@ func (s *PostgresStore) ListVisible(ctx context.Context, query ListQuery) ([]Rep
 		SELECT `+repositoryColumns+`
 		FROM repositories
 		WHERE ($1::uuid IS NULL OR owner_id = $1::uuid)
+		  AND ($2::uuid IS NULL OR organization_id = $2::uuid)
+		  AND ($3::text = '' OR visibility = $3::text)
+		  AND ($4::text = '' OR name_folded LIKE $4::text)
 		  AND (
 		        visibility = 'public'
-		     OR ($2::uuid IS NOT NULL AND (
-		            owner_id = $2::uuid
+		     OR ($5::uuid IS NOT NULL AND (
+		            owner_id = $5::uuid
 		            OR EXISTS (
 		                SELECT 1 FROM repository_collaborators c
-		                WHERE c.repository_id = repositories.id AND c.user_id = $2::uuid
+		                WHERE c.repository_id = repositories.id AND c.user_id = $5::uuid
+		            )
+		            OR EXISTS (
+		                SELECT 1 FROM organization_members om
+		                WHERE om.organization_id = repositories.organization_id AND om.user_id = $5::uuid
 		            )
 		        ))
-		     OR $3
+		     OR $6
 		  )
 		ORDER BY updated_at DESC, id DESC
-		LIMIT $4 OFFSET $5`,
-		ownerID, viewerID, query.Viewer.IsInstanceAdmin, query.Limit, query.Offset)
+		LIMIT $7 OFFSET $8`,
+		ownerID, organizationID, string(query.Visibility), query.NameQuery, viewerID, query.Viewer.IsInstanceAdmin, query.Limit, query.Offset)
 	if err != nil {
 		return nil, fmt.Errorf("list the repositories: %w", err)
 	}
@@ -421,7 +448,7 @@ func scanRepository(row interface{ Scan(...any) error }) (Repository, error) {
 		visibility string
 	)
 	if err := row.Scan(
-		&found.ID, &found.OwnerID, &found.Name, &found.Description, &visibility,
+		&found.ID, &found.OwnerID, &found.OrganizationID, &found.Name, &found.Description, &visibility,
 		&found.DefaultBranch, &found.StorageID, &found.Archived, &found.CreatedAt, &found.UpdatedAt,
 	); err != nil {
 		return Repository{}, err

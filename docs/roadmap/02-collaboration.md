@@ -807,7 +807,7 @@ restricted command dispatch. API stability rules for the surfaces introduced her
 
 ### W2.10 Organizations, membership, and repository ownership
 
-- **Status:** not started
+- **Status:** implemented
 - **Deliverable:** The organization entity, its membership and roles, and organization-owned
   repositories.
 - **Depends on:** W2.2, W1.x identity
@@ -818,6 +818,17 @@ restricted command dispatch. API stability rules for the surfaces introduced her
   repository list with filters`, and `Organization membership granting repository access`.
 - **Note (inferred):** [07-discovery-and-surfaces.md](07-discovery-and-surfaces.md) depends on W2.10 for
   organization-scoped surfaces, which is what fixes the boundary at "membership plus ownership".
+- **Delivered:** `internal/organizations` provides organization profiles, owner/member membership,
+  searchable member lists, audited profile and membership changes, and the transactional last-owner
+  guard. `migrations/0015_organizations.up.sql` adds organizations, membership, organization-owned
+  repository metadata, and organization audit scope. Repository authorization resolves membership at
+  request time, so removing a member revokes inherited access immediately. The REST surface covers
+  `/api/v1/orgs` profiles, members, memberships, and organization repositories. Server-rendered
+  `/orgs/{org}` and `/orgs/{org}/people` pages and the creation form use the same services.
+- **Verification:** `go vet ./...` and `go test ./...` pass locally. The focused organization tests
+  cover owner/member authorization, inherited read access, member removal revocation, and refusal to
+  remove the last owner. PostgreSQL-backed tests were not runnable because this environment has no
+  PostgreSQL server.
 
 ### W2.11 Teams, nested teams, and outside collaborators
 
