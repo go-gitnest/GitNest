@@ -95,9 +95,10 @@ ENV GITNEST_DATA_DIR=/var/lib/gitnest \
 USER 10001:10001
 WORKDIR /var/lib/gitnest
 
-EXPOSE 8080
-# The SSH port is not exposed, because this release serves Git over HTTPS only. The
-# phase that adds the SSH transport adds it here.
+EXPOSE 8080 2222
+# 2222 is the Git-over-SSH listener (`gitnest ssh`); the default command serves
+# HTTP only, so the port matters only for a container run as the SSH
+# entry point.
 
 # The probe is the binary itself rather than `curl` or `wget`, which the image
 # deliberately does not carry (packaging.md section 7 excludes anything beyond the

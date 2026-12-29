@@ -1,15 +1,41 @@
-# Local development database.
+# Quick start: a whole GitNest instance (server + database) in one command.
 #
-#   docker compose up -d postgres    # start it in the background
-#   docker compose ps                # wait until the service reports healthy
-#   docker compose down              # stop it, keeping the data volume
-#   docker compose down -v           # stop it and delete all local database data
+#   docker compose up -d --build     # build and start everything
+#   docker compose ps                # wait until both services report healthy
+#   docker compose exec gitnest gitnest admin create   # first administrator
+#   docker compose down              # stop it, keeping the data volumes
+#   docker compose down -v           # stop it and delete all local data
+#
+# Then open http://localhost:8080. The gitnest service applies migrations on
+# start, so there is no separate migrate step. For development against a
+# locally built binary, start only the database: docker compose up -d postgres
 #
 # The user, password, database, and published port match the compiled default of
 # GITNEST_DATABASE_URL, so the service connects with no extra configuration.
 # internal/config holds a test that fails when the two drift apart, and the
 # README documents the same four commands.
 services:
+  gitnest:
+    build: .
+    # Migrate, then serve. `exec` hands SIGTERM to the server so the bounded
+    # shutdown runs instead of the container being killed.
+    entrypoint: ["/bin/sh", "-c", "gitnest migrate && exec gitnest serve"]
+    environment:
+      GITNEST_PUBLIC_URL: ${GITNEST_PUBLIC_URL:-http://localhost:8080}
+      GITNEST_DATABASE_URL: postgres://gitnest:gitnest@postgres:5432/gitnest?sslmode=disable
+      # Signs email reply/unsubscribe links. Set a real random value in a
+      # .env file before exposing the instance; changing it invalidates
+      # outstanding signed links.
+      GITNEST_SECRET_KEY: ${GITNEST_SECRET_KEY:-change-me-before-exposing-this-instance}
+    ports:
+      - "8080:8080"
+    volumes:
+      - gitnest-data:/var/lib/gitnest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
   postgres:
     image: postgres:18
     environment:
@@ -32,4 +58,5 @@ services:
       - gitnest-postgres:/var/lib/postgresql
 
 volumes:
+  gitnest-data:
   gitnest-postgres:
