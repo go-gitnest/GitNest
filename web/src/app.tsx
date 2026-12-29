@@ -6,6 +6,7 @@ import { DiffViewer } from './features/diff'
 import { RepositorySettings } from './features/settings'
 import { SignIn } from './features/signin'
 import { createTranslator } from './messages'
+import { applyTheme, readStoredTheme, THEMES, type ThemeName } from './theme'
 
 export interface AppProps {
   readonly boot: BootPayload
@@ -21,6 +22,12 @@ export interface AppProps {
 export function App({ boot }: AppProps): ReactElement {
   const t = createTranslator(boot.messages)
   const [account, setAccount] = useState(boot.account)
+  const [theme, setTheme] = useState<ThemeName>(() => readStoredTheme())
+
+  function chooseTheme(next: ThemeName): void {
+    setTheme(next)
+    applyTheme(next)
+  }
 
   function signedIn(username: string, csrfToken: string): void {
     setCSRFToken(csrfToken)
@@ -36,6 +43,19 @@ export function App({ boot }: AppProps): ReactElement {
     <div className="app">
       <header className="app-header">
         <h1>{account ? t('app.signed_in_as', account) : t('app.name')}</h1>
+        <label className="theme-picker">
+          {t('app.theme.label')}
+          <select
+            value={theme}
+            onChange={(event) => chooseTheme(event.target.value as ThemeName)}
+          >
+            {THEMES.map((name) => (
+              <option key={name} value={name}>
+                {t(`app.theme.${name.replace('-', '_')}`)}
+              </option>
+            ))}
+          </select>
+        </label>
       </header>
 
       {boot.area === 'create' ? (

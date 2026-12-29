@@ -24,6 +24,10 @@ const messages: Record<string, string> = {
   'app.signin.working': 'Signing in…',
   'app.signed_in_as': 'Signed in as %s',
   'app.sign_out': 'Sign out',
+  'app.theme.label': 'Theme',
+  'app.theme.github': 'GitHub',
+  'app.theme.github_dark': 'GitHub Dark',
+  'app.theme.system': 'System',
   'app.signin.needed': 'Sign in to create a repository.',
   'app.error.generic': 'Something went wrong. Try again.',
   'app.error.network': 'The server could not be reached.',
@@ -55,6 +59,8 @@ function stubFetch(responses: { status: number; body: unknown }[]): ReturnType<t
 beforeEach(() => {
   vi.unstubAllGlobals()
   setCSRFToken(undefined)
+  localStorage.clear()
+  delete document.documentElement.dataset.theme
 })
 
 afterEach(() => {
@@ -90,7 +96,9 @@ describe('the create surface', () => {
     const user = userEvent.setup()
     render(<App boot={boot()} />)
 
-    // Tab order reaches the login field first.
+    // Tab order reaches the header's theme picker, then the login field.
+    await user.tab()
+    expect(screen.getByLabelText('Theme')).toHaveFocus()
     await user.tab()
     expect(screen.getByLabelText('Username or email')).toHaveFocus()
 
@@ -248,5 +256,21 @@ describe('the diff surface', () => {
   it('renders an empty diff without inventing files', () => {
     render(<App boot={boot({ area: 'diff', messages: diffMessages })} />)
     expect(screen.getByText('No files changed.')).toBeInTheDocument()
+  })
+})
+
+describe('the theme picker', () => {
+  it('switches the theme and persists the choice', async () => {
+    stubFetch([])
+    const user = userEvent.setup()
+    render(<App boot={boot({ account: 'alice' })} />)
+
+    const picker = screen.getByLabelText('Theme')
+    expect(picker).toHaveValue('github')
+
+    await user.selectOptions(picker, 'github-dark')
+
+    expect(document.documentElement.dataset.theme).toBe('github-dark')
+    expect(localStorage.getItem('gitnest-theme')).toBe('github-dark')
   })
 })
