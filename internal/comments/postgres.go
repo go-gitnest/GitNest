@@ -100,6 +100,9 @@ func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (Comment,
 			return readErr
 		}
 		created = inserted
+		if err := enqueueCommentWebhook(ctx, tx, created, "created", input.AuthorID); err != nil {
+			return err
+		}
 		if len(input.Links.References)+len(input.Links.MentionIDs) > 0 {
 			if err := references.RecordTx(ctx, tx, references.RecordInput{
 				SourceIssueID: created.IssueID, SourceCommentID: created.ID, Written: created.CreatedAt,
@@ -284,6 +287,9 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (Comment, err
 		if err != nil {
 			return err
 		}
+		if err := enqueueCommentWebhook(ctx, tx, updated, "edited", input.Revision.EditorID); err != nil {
+			return err
+		}
 		links := references.RecordInput{
 			SourceIssueID: updated.IssueID, SourceCommentID: updated.ID, Written: *updated.EditedAt,
 			References: input.Links.References, MentionIDs: input.Links.MentionIDs,
@@ -379,6 +385,13 @@ func (s *PostgresStore) Delete(ctx context.Context, input StoreDelete) error {
 		if err := references.RecordTx(ctx, tx, references.RecordInput{
 			SourceIssueID: input.IssueID, SourceCommentID: input.CommentID,
 		}); err != nil {
+			return err
+		}
+		deleted, err := readComment(ctx, tx, `WHERE issue_comments.id = $1`, input.CommentID)
+		if err != nil {
+			return err
+		}
+		if err := enqueueCommentWebhook(ctx, tx, deleted, "deleted", input.DeletedBy); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, input.Event)

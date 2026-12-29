@@ -103,7 +103,7 @@ func schemaReady(ctx context.Context, tx *sql.Tx) (bool, error) {
 
 // userColumns is the projection every account read shares, so a new column is
 // added in one place.
-const userColumns = "id, username, email, status, is_admin, created_at"
+const userColumns = "id, username, email, status, is_admin, created_at, COALESCE(machine_organization_id::text, '') AS machine_organization_id"
 
 // scanUser reads one account row.
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
@@ -111,7 +111,7 @@ func scanUser(row interface{ Scan(...any) error }) (User, error) {
 		user   User
 		status string
 	)
-	if err := row.Scan(&user.ID, &user.Username, &user.Email, &status, &user.IsAdmin, &user.CreatedAt); err != nil {
+	if err := row.Scan(&user.ID, &user.Username, &user.Email, &status, &user.IsAdmin, &user.CreatedAt, &user.MachineOrganizationID); err != nil {
 		return User{}, err
 	}
 	user.Status = Status(status)
@@ -134,8 +134,8 @@ func (s *PostgresStore) FindUserForLogin(ctx context.Context, login string) (Use
 	err := s.db.QueryRowContext(ctx, `
 		SELECT `+userColumns+`, password_hash
 		FROM users
-		WHERE username_folded = $1 OR email = $1`, login,
-	).Scan(&user.ID, &user.Username, &user.Email, &status, &user.IsAdmin, &user.CreatedAt, &hash)
+		WHERE (username_folded = $1 OR email = $1) AND machine_organization_id IS NULL`, login,
+	).Scan(&user.ID, &user.Username, &user.Email, &status, &user.IsAdmin, &user.CreatedAt, &user.MachineOrganizationID, &hash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, "", ErrInvalidCredentials
 	}
@@ -183,10 +183,14 @@ func (s *PostgresStore) CreateSession(ctx context.Context, session NewSession) (
 	created := Session{ID: session.ID, UserID: session.UserID, ExpiresAt: session.ExpiresAt}
 	err := s.db.QueryRowContext(ctx, `
 		INSERT INTO sessions (id, user_id, token_hash, csrf_token_hash, expires_at)
-		VALUES ($1, $2, $3, $4, $5)
+		SELECT $1, id, $3, $4, $5 FROM users
+		WHERE id = $2 AND status = 'active' AND machine_organization_id IS NULL
 		RETURNING created_at`,
 		session.ID, session.UserID, session.TokenHash, session.CSRFTokenHash, session.ExpiresAt,
 	).Scan(&created.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Session{}, ErrInvalidCredentials
+	}
 	if err != nil {
 		return Session{}, fmt.Errorf("create the session: %w", err)
 	}
@@ -215,7 +219,7 @@ func (s *PostgresStore) FindSessionByToken(ctx context.Context, tokenHash []byte
 		WHERE s.token_hash = $1
 		  AND s.revoked_at IS NULL
 		  AND s.expires_at > NOW()
-		  AND u.status = 'active'`, tokenHash,
+		  AND u.status = 'active' AND u.machine_organization_id IS NULL`, tokenHash,
 	).Scan(
 		&user.ID, &user.Username, &user.Email, &status, &user.IsAdmin, &user.CreatedAt,
 		&session.ID, &session.UserID, &createdAt, &session.ExpiresAt, &csrfHash,

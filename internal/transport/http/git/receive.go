@@ -94,12 +94,26 @@ func (h *Handler) receivePack(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var publish func() error
+	if h.pushEvents != nil {
+		publish, err = h.pushEvents.Begin(r.Context(), found, h.authenticator.Principal(r), commands)
+		if err != nil {
+			h.log("git transport: push journal unavailable", "repository_id", found.ID)
+			writeProtocolError(w, http.StatusServiceUnavailable, "push recording is temporarily unavailable")
+			return
+		}
+	}
 
 	// The report Git writes after a push is small, so it is buffered: that way a
 	// failure before any output can still be reported as a status code rather
 	// than as a truncated success.
 	var report strings.Builder
 	result, err := h.runner.Run(r.Context(), platformRequestForPush(path, r, replay, body, &report))
+	if publish != nil {
+		if journalErr := publish(); journalErr != nil {
+			h.log("git transport: push journal will be retried", "repository_id", found.ID)
+		}
+	}
 	if err != nil {
 		h.writeGitError(w, found, result, err)
 		h.recordPushOutcome(found, commands, pushOutcome{

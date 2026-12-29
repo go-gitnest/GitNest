@@ -156,8 +156,19 @@ const (
 	ActionOutsideCollaboratorInvited  = ActionOrganizationInvitationCreated
 	ActionOutsideCollaboratorAccepted = ActionRepoCollaboratorAdded
 
-	ActionSSHKeyAdded   = "key.ssh.added"
-	ActionSSHKeyRemoved = "key.ssh.removed"
+	ActionSSHKeyAdded       = "key.ssh.added"
+	ActionSSHKeyRemoved     = "key.ssh.removed"
+	ActionDeployKeyCreated  = "key.deploy_key.created"
+	ActionDeployKeyRevoked  = "key.deploy_key.revoked"
+	ActionDeployKeyUsed     = "key.deploy_key.used"
+	ActionAccountCreated    = "account.created"
+	ActionTokenCreated      = "token.created"
+	ActionTokenRevoked      = "token.revoked"
+	ActionWebhookCreated    = "webhook.subscription_created"
+	ActionWebhookUpdated    = "webhook.subscription_updated"
+	ActionWebhookDeleted    = "webhook.subscription_deleted"
+	ActionWebhookFailed     = "webhook.delivery_failed"
+	ActionWebhookRedelivery = "webhook.redelivery_requested"
 
 	ActionOAuthAppCreated             = "oauth_app.created"
 	ActionOAuthAppAuthorized          = "oauth_app.authorized"
@@ -210,6 +221,8 @@ const (
 	ActorOAuthApp     ActorKind = "oauth_app"
 	ActorGitHubApp    ActorKind = "github_app"
 	ActorInstallation ActorKind = "installation"
+	ActorMachineUser  ActorKind = "machine_user"
+	ActorDeployKey    ActorKind = "deploy_key"
 )
 
 // ScopeType is what a record is about.
@@ -315,11 +328,11 @@ func (e Event) Validate() error {
 		return errors.New("an audit record needs a subject type")
 	}
 	switch e.ActorKind {
-	case ActorUser, ActorAdmin:
+	case ActorUser, ActorAdmin, ActorMachineUser:
 		if e.ActorID == "" {
 			return errors.New("an audit record with an account actor needs the account")
 		}
-	case ActorSystem, ActorAnonymous, ActorOAuthApp, ActorGitHubApp, ActorInstallation:
+	case ActorSystem, ActorAnonymous, ActorOAuthApp, ActorGitHubApp, ActorInstallation, ActorDeployKey:
 		if e.ActorID != "" {
 			return errors.New("an audit record without an account actor must not name one")
 		}

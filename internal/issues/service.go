@@ -144,6 +144,7 @@ type StoreEdit struct {
 	RepositoryID string
 	Number       int64
 	ActorID      string
+	ActorAppID   string
 	// Title and Body are the new values, already validated.
 	Title string
 	Body  string
@@ -428,11 +429,13 @@ func (s *Service) Edit(ctx context.Context, input EditInput) (Issue, error) {
 		}
 		links = &resolved
 	}
+	appID, _ := input.Actor.ApplicationAuthor()
 	return s.store.Edit(ctx, StoreEdit{
 		Links:           links,
 		RepositoryID:    input.RepositoryID,
 		Number:          input.Number,
 		ActorID:         input.Actor.UserID,
+		ActorAppID:      appID,
 		Title:           title,
 		Body:            body,
 		ExpectedVersion: input.ExpectedVersion,
@@ -632,21 +635,19 @@ func (s *Service) requireIssue(ctx context.Context, actor repository.Principal, 
 // The scope and subject are filled in by the caller once the issue's identifier is known,
 // because an open issue has no number until the store allocates one.
 func (s *Service) event(actor repository.Principal, action string, request audit.RequestContext) audit.Event {
+	id, kind, address, agent := actor.AuditActor(request)
 	event := audit.Event{
 		Action:        action,
-		ActorID:       actor.UserID,
-		ActorKind:     audit.ActorUser,
+		ActorID:       id,
+		ActorKind:     kind,
 		ScopeType:     audit.ScopeIssue,
 		SubjectType:   audit.SubjectIssue,
-		SourceAddress: request.SourceAddress,
-		UserAgent:     request.UserAgent,
+		SourceAddress: address,
+		UserAgent:     agent,
 		Detail:        map[string]any{},
 	}
 	if appID, _ := actor.ApplicationAuthor(); appID != "" {
-		event.ActorKind = audit.ActorInstallation
 		event.Detail["app_id"] = appID
-	} else if actor.IsInstanceAdmin {
-		event.ActorKind = audit.ActorAdmin
 	}
 	return event
 }

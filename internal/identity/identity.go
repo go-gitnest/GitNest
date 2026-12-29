@@ -30,6 +30,8 @@ type User struct {
 	// IsOrganization marks the owner-segment view returned by the composite
 	// owner resolver. Organization identities are never login principals.
 	IsOrganization bool
+	// MachineOrganizationID identifies an organization-owned automation account.
+	MachineOrganizationID string `json:"-"`
 	// TokenCredential carries non-secret restrictions when this user was
 	// resolved from a personal access token. Sessions and ordinary account
 	// lookups leave it nil. Transports project it into the shared repository
@@ -37,6 +39,8 @@ type User struct {
 	TokenCredential *TokenCredential `json:"-"`
 	CreatedAt       time.Time
 }
+
+func (u User) IsMachineUser() bool { return u.MachineOrganizationID != "" }
 
 // Session describes a signed-in browser session. The raw token and the CSRF
 // token are returned once, when the session is issued, and are never stored in

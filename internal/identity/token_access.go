@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/google/uuid"
 )
 
@@ -375,17 +376,19 @@ func scopeRank(scope string) int {
 // It carries the digest and the prefix, and never the token itself: the raw value is
 // returned to the caller once and is not part of anything stored.
 type NewTokenRecord struct {
-	ID              string
-	UserID          string
-	Name            string
-	TokenPrefix     string
-	TokenHash       []byte
-	Scopes          []string
-	Kind            TokenKind
-	ExpiresAt       *time.Time
-	Selector        FineGrainedSelector
-	SelectorOwnerID string
-	Permissions     []FineGrainedPermission
+	ID                    string
+	UserID                string
+	Name                  string
+	TokenPrefix           string
+	TokenHash             []byte
+	Scopes                []string
+	Kind                  TokenKind
+	ExpiresAt             *time.Time
+	Selector              FineGrainedSelector
+	SelectorOwnerID       string
+	Permissions           []FineGrainedPermission
+	MachineOrganizationID string
+	Audit                 *audit.Event
 }
 
 // PrefixOf returns the display prefix of a token.

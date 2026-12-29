@@ -38,6 +38,7 @@ import (
 	githttp "github.com/go-gitnest/GitNest/internal/transport/http/git"
 	"github.com/go-gitnest/GitNest/internal/transport/http/middleware"
 	"github.com/go-gitnest/GitNest/internal/transport/http/web"
+	"github.com/go-gitnest/GitNest/internal/webhooks"
 	webassets "github.com/go-gitnest/GitNest/web"
 )
 
@@ -116,8 +117,19 @@ func (a *App) Run(ctx context.Context) error {
 	repositories := repository.NewService(repositoryStore).
 		WithOrganizationAccess(organizationService).
 		WithTemplateStorage(layout)
-	api.RegisterGitHubApps(mux, accounts, apps, repositories)
+	machineUsers := organizations.NewMachineUserService(organizationService, organizationStore, accounts)
+	deployKeys := repository.NewDeployKeyService(repositoryStore, repositories)
+	webhookKey := webhookSecretKey(a.config.SecretKey, a.config.DataDir)
+	webhookCipher, err := webhooks.NewSecretCipher(webhookKey[:])
+	if err != nil {
+		return fmt.Errorf("prepare webhook secret protection: %w", err)
+	}
+	webhookService := webhooks.NewService(db.DB, webhookCipher, repositories, organizationService)
 	owners := ownerLookup{accounts: accounts, orgs: organizationService}
+	api.RegisterDeployKeys(mux, accounts, owners, repositories, deployKeys)
+	api.RegisterMachineUsers(mux, accounts, organizationService, machineUsers)
+	api.RegisterWebhooks(mux, accounts, owners, repositories, organizationService, apps, webhookService)
+	api.RegisterGitHubApps(mux, accounts, apps, repositories)
 	// The LFS staging sweep is the other half of the same rule: T-C5 requires that
 	// temporary data be removed "on success, failure, cancellation, and process
 	// restart". Each upload removes its own staging file, so this is for the run
@@ -292,6 +304,11 @@ func (a *App) Run(ctx context.Context) error {
 	// authoritative for them: it is correct behind a proxy, where the request's Host
 	// is not the URL the client used.
 	gitTransport.WithPublicURL(a.config.PublicURL)
+	if pushEvents, pushErr := gittransport.NewPushEvents(db.DB, layout, runner.Binary()); pushErr == nil {
+		gitTransport.WithPushEvents(pushEvents)
+	} else {
+		return fmt.Errorf("prepare push event journal: %w", pushErr)
+	}
 	gitTransport.Register(mux)
 
 	// The built assets are dispatched ahead of the mux: their prefix is a subtree

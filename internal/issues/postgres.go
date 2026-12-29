@@ -168,6 +168,9 @@ func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (Issue, e
 		if err := s.recordEventWithAssignees(ctx, tx, input.Event, created.ID, "", input.Links.MentionIDs, assigneeIDs); err != nil {
 			return err
 		}
+		if err := EnqueueWebhook(ctx, tx, created, "opened", input.AuthorID, input.AuthorAppID); err != nil {
+			return err
+		}
 		if len(input.Links.References)+len(input.Links.MentionIDs) > 0 {
 			return references.RecordTx(ctx, tx, references.RecordInput{
 				SourceIssueID: created.ID, Written: created.CreatedAt,
@@ -303,6 +306,9 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (Issue, error
 		if err != nil {
 			return fmt.Errorf("read the edited issue: %w", err)
 		}
+		if err := EnqueueWebhook(ctx, tx, updated, "edited", input.ActorID, input.ActorAppID); err != nil {
+			return err
+		}
 		if input.Links == nil {
 			return nil
 		}
@@ -385,6 +391,14 @@ func (s *PostgresStore) SetState(ctx context.Context, input StoreSetState) (Issu
 		if err != nil {
 			return fmt.Errorf("read the updated issue: %w", err)
 		}
+		action := "reopened"
+		if input.State == StateClosed {
+			action = "closed"
+		}
+		appID, _ := input.Event.Detail["app_id"].(string)
+		if err := EnqueueWebhook(ctx, tx, updated, action, input.Event.ActorID, appID); err != nil {
+			return err
+		}
 		return s.recordEvent(ctx, tx, input.Event, updated.ID, "", nil)
 	})
 	if err != nil {
@@ -400,6 +414,11 @@ func (s *PostgresStore) SetState(ctx context.Context, input StoreSetState) (Issu
 // auditable.
 func (s *PostgresStore) Delete(ctx context.Context, input StoreDelete) error {
 	return s.change(ctx, input.Event, func(tx *sql.Tx) error {
+		deleted, err := readIssue(ctx, tx, `WHERE issues.repository_id = $1 AND issues.number = $2 FOR UPDATE OF issues`,
+			input.RepositoryID, input.Number)
+		if err != nil {
+			return err
+		}
 		result, err := tx.ExecContext(ctx, `
 			DELETE FROM issues WHERE repository_id = $1 AND number = $2`,
 			input.RepositoryID, input.Number)
@@ -414,6 +433,10 @@ func (s *PostgresStore) Delete(ctx context.Context, input StoreDelete) error {
 			// Nothing was deleted, so the record must not be written either: a record of a
 			// deletion that did not happen is worse than no record.
 			return ErrNotFound
+		}
+		appID, _ := input.Event.Detail["app_id"].(string)
+		if err := EnqueueWebhook(ctx, tx, deleted, "deleted", input.Event.ActorID, appID); err != nil {
+			return err
 		}
 		return audit.Record(ctx, tx, input.Event)
 	})
@@ -491,6 +514,9 @@ func (s *PostgresStore) Transfer(ctx context.Context, input StoreTransfer) (Tran
 			return err
 		}
 		input.Event.Detail["to_number"] = number
+		if err := EnqueueWebhook(ctx, tx, moved.Issue, "transferred", input.Event.ActorID, ""); err != nil {
+			return err
+		}
 		return s.recordEvent(ctx, tx, input.Event, moved.Issue.ID, input.SourceRepositoryID, nil)
 	})
 	if err != nil {

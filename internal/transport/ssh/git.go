@@ -63,7 +63,7 @@ func parseCommand(command string) (gitCommand, bool) {
 	return parsed, true
 }
 
-func (s *Server) runGit(ctx context.Context, channel cryptossh.Channel, path string, command gitCommand, protocol string, workers *sync.WaitGroup) {
+func (s *Server) runGit(ctx context.Context, channel cryptossh.Channel, path string, repo repository.Repository, actor repository.Principal, command gitCommand, protocol string, workers *sync.WaitGroup) {
 	stdin, input, err := os.Pipe()
 	if err != nil {
 		finish(channel, "Git operation unavailable")
@@ -91,23 +91,56 @@ func (s *Server) runGit(ctx context.Context, channel cryptossh.Channel, path str
 	}
 
 	var refused atomic.Bool
+	var journalFailed atomic.Bool
+	var completion struct {
+		sync.Mutex
+		stopped bool
+		publish func() error
+	}
 	// The pipe lets the child exit while the SSH reader is still waiting for
 	// input. The SSH channel close and connection deadline release that reader.
 	workers.Go(func() {
 		defer input.Close()
 		var source io.Reader = channel
 		if push {
+			var commands []gittransport.RefCommand
 			var ok bool
-			source, ok = pushInput(source)
+			source, commands, ok = pushInput(source)
 			if !ok {
 				refused.Store(true)
 				return
+			}
+			if s.pushEvents != nil {
+				publish, err := s.pushEvents.Begin(ctx, repo, actor, commands)
+				if err != nil {
+					journalFailed.Store(true)
+					return
+				}
+				completion.Lock()
+				if completion.stopped {
+					completion.Unlock()
+					_ = publish()
+					return
+				}
+				completion.publish = publish
+				completion.Unlock()
 			}
 		}
 		_, _ = io.Copy(input, source)
 	})
 	result, err := s.runner.Run(ctx, request)
+	completion.Lock()
+	completion.stopped = true
+	publish := completion.publish
+	completion.Unlock()
+	if publish != nil {
+		if err := publish(); err != nil {
+			slog.Warn("SSH push journal will be retried", "repository_id", repo.ID)
+		}
+	}
 	switch {
+	case journalFailed.Load():
+		finish(channel, "push recording is temporarily unavailable")
 	case refused.Load():
 		finish(channel, "push contains invalid or unsupported ref updates")
 	case err != nil || !result.Satisfied():
@@ -120,18 +153,18 @@ func (s *Server) runGit(ctx context.Context, channel cryptossh.Channel, path str
 
 // Receive-pack advertises refs before the client sends its commands. Validate
 // the command section before handing any incoming bytes to the child.
-func pushInput(source io.Reader) (io.Reader, bool) {
+func pushInput(source io.Reader) (io.Reader, []gittransport.RefCommand, bool) {
 	bounded := io.LimitReader(source, gittransport.MaxPushBytes)
 	commands, replay, err := gittransport.ReadCommandSection(bounded)
 	if err != nil || len(commands) > gittransport.MaxRefsPerPush {
-		return nil, false
+		return nil, nil, false
 	}
 	for _, command := range commands {
 		if gittransport.ValidateRefCommand(command) != nil {
-			return nil, false
+			return nil, nil, false
 		}
 	}
-	return io.MultiReader(bytes.NewReader(replay), bounded), true
+	return io.MultiReader(bytes.NewReader(replay), bounded), commands, true
 }
 
 func finish(channel cryptossh.Channel, message string) {
