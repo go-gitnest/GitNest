@@ -673,3 +673,53 @@ input[type="text"], input[type="password"], textarea { background: var(--backgro
 .diff-file { border-radius: 6px; }
 .diff-file-header { padding: 8px 16px; }
 button { box-shadow: 0 1px 0 rgba(31,35,40,.04); }
+
+/* Alignment polish: every control on a 32px row, baselines shared, hairlines
+   never crossing text. GitHub measures spacing in 4/8/16 steps; so do we. */
+.app-header { gap: 12px; }
+.app-logo { flex: none; line-height: 0; }
+.app-breadcrumb { line-height: 32px; }
+.app-header-actions { gap: 8px; }
+.app-header-actions button, .theme-picker select { height: 32px; min-height: 32px; }
+.theme-picker { line-height: 32px; }
+.repo-tabs { align-items: stretch; }
+.repo-tab { display: inline-flex; align-items: center; height: 48px; padding: 0 12px; margin-bottom: -1px; line-height: 1; }
+.app > section { margin-bottom: 24px; }
+.app > section h2 { margin: 0 0 16px; line-height: 1.25; }
+input[type="text"], input[type="password"], select { height: 32px; }
+label { line-height: 20px; }
+fieldset { border-top: none; padding: 0; margin: 0 0 16px; }
+legend { float: left; width: 100%; margin: 0 0 12px; padding: 0 0 8px; border-bottom: 1px solid var(--border); line-height: 24px; }
+fieldset > *:not(legend) { clear: both; }
+fieldset p { margin: 0 0 8px; line-height: 24px; }
+fieldset .hint { margin-bottom: 8px; }
+input[type="radio"], input[type="checkbox"] { width: 16px; height: 16px; margin: 0; vertical-align: -3px; }
+.checkbox-row { align-items: center; line-height: 24px; }
+.checkbox-row .hint { margin: 0 0 0 24px; }
+.error-summary, .status { margin: 0 0 16px; line-height: 24px; }
+.form-owner { line-height: 20px; }
+.add-collaborator { align-items: end; }
+.add-collaborator > p { margin: 0; }
+.add-collaborator select { height: 32px; }
+.add-collaborator .form-actions { align-self: end; }
+.add-collaborator .form-actions button { height: 32px; }
+.collaborators li { min-height: 48px; }
+.app > form.signin-form { margin-top: 24px; }
+.signin-form h2 { margin: 0 0 16px; line-height: 1.25; }
+.signin-form p { margin: 0 0 16px; }
+.signin-form .form-actions { margin-top: 0; }
+.diff-viewer { padding: 16px 24px 24px; }
+.diff-toolbar { gap: 0; margin-bottom: 16px; }
+.diff-toolbar button { height: 32px; border-radius: 0; }
+.diff-toolbar button:first-child { border-radius: 6px 0 0 6px; }
+.diff-toolbar button:nth-child(2) { border-radius: 0 6px 6px 0; margin-left: -1px; }
+.diff-toolbar .hint { margin-left: 16px; line-height: 32px; }
+.diff-tree { margin-bottom: 16px; line-height: 24px; }
+.diff-tree-file { align-items: center; min-height: 28px; }
+.diff-file { margin: 0 0 16px; }
+.diff-file-header { min-height: 40px; padding: 4px 16px; }
+.diff-table { font-size: 12px; line-height: 20px; }
+.diff-table td { padding: 0 10px; }
+.diff-number { padding: 0 10px; }
+.diff-hunk td { padding-top: 4px; padding-bottom: 4px; }
+.diff-viewed { line-height: 20px; }
