@@ -114,6 +114,11 @@ func testPostgresMerge(t *testing.T, method MergeMethod, interrupted bool) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// The conflict computation is a durable job; run the worker so the
+	// merge gate has a computed mergeable result for this pair.
+	if err := NewMergeabilityWorker(service).ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
 	// The last permission check uses the merge transaction's connection.
 	db.SetMaxOpenConns(1)
 	merged, err := service.Merge(ctx, input)

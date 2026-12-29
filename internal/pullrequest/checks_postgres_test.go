@@ -60,9 +60,13 @@ func TestPostgresCheckRuns(t *testing.T) {
 	if runs, err := service.ListCheckRuns(ctx, read); err != nil || !slices.Equal(runs, []CheckRun{passed}) {
 		t.Fatalf("list check runs = %+v, %v", runs, err)
 	}
+	// No mergeability worker has run for this pair, so the conflict gate
+	// is unknown and the snapshot must not report mergeable even though
+	// the required check passes.
 	snapshot, err := store.LoadMergeabilitySnapshot(ctx, repo.ID, pr.Number)
-	if err != nil || !EvaluateMergeability(snapshot, false).Mergeable {
-		t.Fatalf("passing snapshot = %+v, %v", snapshot, err)
+	if evaluation := EvaluateMergeability(snapshot); err != nil || evaluation.Mergeable ||
+		evaluation.ConflictState != ConflictUnknown || len(evaluation.BlockedChecks) != 0 {
+		t.Fatalf("passing snapshot = %+v, evaluation = %+v, %v", snapshot, evaluation, err)
 	}
 
 	newHead := strings.Repeat("c", 40)
@@ -77,7 +81,7 @@ func TestPostgresCheckRuns(t *testing.T) {
 		t.Fatalf("stale write after head changed = %v, want %v", err, ErrHeadRefMoved)
 	}
 	snapshot, err = store.LoadMergeabilitySnapshot(ctx, repo.ID, pr.Number)
-	result := EvaluateMergeability(snapshot, false)
+	result := EvaluateMergeability(snapshot)
 	if err != nil || result.HeadOID != newHead || result.Mergeable ||
 		!slices.Equal(result.BlockedChecks, []BlockedCheck{{Name: "test", Reason: CheckMissing}}) {
 		t.Fatalf("evaluation at new head = %+v, %v", result, err)
@@ -88,7 +92,8 @@ func TestPostgresCheckRuns(t *testing.T) {
 		t.Fatalf("report on new head = %+v, %v", current, err)
 	}
 	snapshot, err = store.LoadMergeabilitySnapshot(ctx, repo.ID, pr.Number)
-	if err != nil || !EvaluateMergeability(snapshot, false).Mergeable {
-		t.Fatalf("snapshot with new passing check = %+v, %v", snapshot, err)
+	if evaluation := EvaluateMergeability(snapshot); err != nil || evaluation.Mergeable ||
+		evaluation.ConflictState != ConflictUnknown || len(evaluation.BlockedChecks) != 0 {
+		t.Fatalf("snapshot with new passing check = %+v, evaluation = %+v, %v", snapshot, evaluation, err)
 	}
 }

@@ -126,6 +126,12 @@ func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (PullRequ
 	if _, err := tx.ExecContext(ctx, `UPDATE pull_requests SET current_diff_version_id = $2 WHERE id = $1`, input.ID, diffVersionID); err != nil {
 		return PullRequest{}, fmt.Errorf("set current pull-request diff version: %w", err)
 	}
+	// The conflict computation for the recorded pair is a durable job from
+	// the moment the pull request exists; until the worker runs it, the
+	// status reads unknown, never mergeable.
+	if err := enqueueMergeability(ctx, tx, input.ID, baseOID, headOID); err != nil {
+		return PullRequest{}, err
+	}
 	created, err := readPullRequest(tx.QueryRowContext(ctx,
 		`SELECT `+pullRequestReadColumns+` FROM pull_requests WHERE pull_requests.id = $1`, input.ID))
 	if err != nil {
@@ -299,6 +305,12 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (PullRequest,
 			WHERE id = $1 AND version = $10`, id, input.Title, input.Body, baseRef,
 			headRepositoryID, headRef, c.BaseOID, c.HeadOID, mergeBaseOID, input.ExpectedVersion); err != nil {
 			return PullRequest{}, fmt.Errorf("edit pull request comparison: %w", err)
+		}
+		// A base or head update invalidates the previous pair's conflict
+		// result in this same transaction: the status resets to unknown
+		// for the new pair and the worker recomputes it as a durable job.
+		if err := enqueueMergeability(ctx, tx, id, c.BaseOID, c.HeadOID); err != nil {
+			return PullRequest{}, err
 		}
 		// A base-only update leaves approvals for the unchanged head intact.
 		if c.HeadOID != currentHeadOID {
