@@ -7,7 +7,9 @@
 /** The identifier of the element the shell puts the payload in. */
 const ELEMENT_ID = 'gitnest-boot'
 
-export type Area = 'create' | 'settings'
+import type { DiffResult } from './features/diff/model'
+
+export type Area = 'create' | 'settings' | 'diff'
 
 export interface BootPayload {
   /** The negotiated locale, so the client formats the same way the server did. */
@@ -37,6 +39,12 @@ export interface BootPayload {
   /** The repository a settings surface acts on, from the routed path. */
   owner?: string
   repo?: string
+  /**
+   * The bounded comparison a diff surface renders (W3.3/W3.4). The server
+   * computes and caps it; the client only renders what it was handed, so a
+   * truncated result stays labeled truncated rather than looking complete.
+   */
+  diff?: DiffResult
 }
 
 /**
@@ -56,6 +64,14 @@ export function readBoot(doc: Document = document): BootPayload {
     throw new Error('the boot payload is not an object')
   }
   const payload = parsed as Partial<BootPayload>
+  if (
+    payload.diff !== undefined &&
+    (typeof payload.diff !== 'object' ||
+      payload.diff === null ||
+      !Array.isArray(payload.diff.files))
+  ) {
+    throw new Error('the boot payload diff is malformed')
+  }
   if (typeof payload.locale !== 'string' || typeof payload.area !== 'string') {
     throw new Error('the boot payload is missing its locale or area')
   }
@@ -66,6 +82,7 @@ export function readBoot(doc: Document = document): BootPayload {
     ...(payload.confirmation_word ? { confirmation_word: payload.confirmation_word } : {}),
     ...(payload.owner ? { owner: payload.owner } : {}),
     ...(payload.repo ? { repo: payload.repo } : {}),
+    ...(payload.diff ? { diff: payload.diff } : {}),
     ...(payload.csrf_token ? { csrf_token: payload.csrf_token } : {}),
     ...(payload.account ? { account: payload.account } : {}),
   }

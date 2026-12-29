@@ -2,6 +2,7 @@ import { useState , type ReactElement } from 'react'
 import { setCSRFToken } from './api'
 import type { BootPayload } from './boot'
 import { CreateRepository } from './features/create'
+import { DiffViewer } from './features/diff'
 import { RepositorySettings } from './features/settings'
 import { SignIn } from './features/signin'
 import { createTranslator } from './messages'
@@ -69,6 +70,13 @@ export function App({ boot }: AppProps): ReactElement {
             </p>
           ) : null}
         </>
+      ) : null}
+      {boot.area === 'diff' ? (
+        <DiffViewer
+          t={t}
+          files={boot.diff?.files ?? []}
+          truncated={boot.diff?.truncated ?? false}
+        />
       ) : null}
     </div>
   )

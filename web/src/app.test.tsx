@@ -198,3 +198,55 @@ describe('accessibility', () => {
     expect(alert).toHaveTextContent('invalid credentials')
   })
 })
+
+describe('the diff surface', () => {
+  const diffMessages: Record<string, string> = {
+    ...messages,
+    'app.diff.view_mode': 'Diff view',
+    'app.diff.view_unified': 'Unified',
+    'app.diff.view_split': 'Split',
+    'app.diff.viewed_progress': '%s of %s files viewed',
+    'app.diff.keyboard_hint': 'Press j and k to move between files.',
+    'app.diff.truncated_result': 'This diff was truncated; not every change is shown.',
+    'app.diff.files': 'Changed files',
+    'app.diff.no_files': 'No files changed.',
+    'app.diff.viewed': 'Viewed',
+    'app.diff.expand_file': 'Expand %s',
+    'app.diff.collapse_file': 'Collapse %s',
+    'app.diff.status.M': 'Modified',
+    'app.diff.summary.empty': 'No textual changes.',
+    'app.diff.showing_files': 'Showing %s of %s files',
+    'app.diff.load_more_files': 'Load more files',
+  }
+
+  it('renders the comparison the shell handed it, truncation labeled', () => {
+    render(
+      <App
+        boot={boot({
+          area: 'diff',
+          messages: diffMessages,
+          diff: {
+            files: [
+              {
+                path: 'src/main.go', oldPath: 'src/main.go', status: 'M', changeType: 'M',
+                oldMode: '100644', newMode: '100644', renameScore: 0, additions: 1, deletions: 0,
+                patch: '@@ -1 +1,2 @@\n package main\n+// hi', patchBytes: 30,
+                binary: false, submodule: false, symlink: false, modeChanged: false,
+                truncated: false, truncationReason: '',
+              },
+            ],
+            fileCount: 1, additions: 1, deletions: 0, totalBytes: 30,
+            truncated: true, timedOut: false, truncationReason: 'file_count',
+          },
+        })}
+      />,
+    )
+    expect(screen.getAllByText('src/main.go').length).toBeGreaterThan(0)
+    expect(screen.getByText(/truncated; not every change/)).toBeInTheDocument()
+  })
+
+  it('renders an empty diff without inventing files', () => {
+    render(<App boot={boot({ area: 'diff', messages: diffMessages })} />)
+    expect(screen.getByText('No files changed.')).toBeInTheDocument()
+  })
+})
