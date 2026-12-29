@@ -14,15 +14,21 @@ import (
 
 type MergeMethod string
 
-const MergeMethodCommit MergeMethod = "merge"
+const (
+	MergeMethodCommit MergeMethod = "merge"
+	MergeMethodSquash MergeMethod = "squash"
+	MergeMethodRebase MergeMethod = "rebase"
+)
 
 var (
-	ErrUnsupportedMergeMethod = errors.New("only merge commits are enabled")
+	ErrUnsupportedMergeMethod = errors.New("unknown pull-request merge method")
+	ErrMergeMethodDisabled    = errors.New("the merge method is disabled for this repository")
 	ErrAlreadyMerged          = errors.New("the pull request is already merged")
 	ErrBaseRefMoved           = errors.New("the pull-request base branch moved")
 	ErrHeadRefMoved           = errors.New("the pull-request head branch moved")
 	ErrIdenticalMergeTips     = errors.New("the pull-request branches point to the same commit")
 	ErrMergeConflict          = platformgit.ErrMergeConflict
+	ErrNoRebaseCommits        = platformgit.ErrNoRebaseCommits
 	ErrReviewRequirementUnmet = errors.New("the pull-request review requirement is not satisfied")
 	ErrMergePending           = errors.New("the pull request has a merge awaiting reconciliation")
 )
@@ -37,12 +43,14 @@ func (e *UnsatisfiedReviewRequirementError) Unwrap() error { return ErrReviewReq
 // MergeAttempt is the durable intent written before Git publishes the commit.
 // Its ID distinguishes retries even when they generate the same commit OID.
 type MergeAttempt struct {
-	ID        string               `json:"id"`
-	CommitOID string               `json:"commit_oid"`
-	MergedAt  time.Time            `json:"merged_at"`
-	ActorID   string               `json:"actor_id"`
-	ActorKind audit.ActorKind      `json:"actor_kind"`
-	Request   audit.RequestContext `json:"request"`
+	ID                 string               `json:"id"`
+	Method             MergeMethod          `json:"method,omitempty"`
+	CommitOID          string               `json:"commit_oid"` // Final tip for every method.
+	ReplayedCommitOIDs []string             `json:"replayed_commit_oids,omitempty"`
+	MergedAt           time.Time            `json:"merged_at"`
+	ActorID            string               `json:"actor_id"`
+	ActorKind          audit.ActorKind      `json:"actor_kind"`
+	Request            audit.RequestContext `json:"request"`
 }
 
 // MergeStore journals the candidate before publication. CompleteMerge holds
@@ -51,6 +59,8 @@ type MergeAttempt struct {
 // retains it. An empty attempt ID reconciles the pending attempt.
 type MergeStore interface {
 	Get(context.Context, string, int64) (PullRequest, error)
+	GetAllowedMergeMethods(context.Context, string) (AllowedMergeMethods, error)
+	SetAllowedMergeMethods(context.Context, StoreSetAllowedMergeMethods) (AllowedMergeMethods, error)
 	LoadReviewRequirementSnapshot(context.Context, string, int64) (ReviewRequirementSnapshot, error)
 	PrepareMerge(ctx context.Context, pr PullRequest, attempt MergeAttempt) error
 	CompleteMerge(ctx context.Context, repositoryID string, number int64, attemptID string, publish MergePublication) (PullRequest, error)
@@ -58,11 +68,13 @@ type MergeStore interface {
 
 // MergePublication uses the store's transaction-bound access service when
 // supplied, so the final permission check shares the publication transaction.
-type MergePublication func(AccessService, PullRequest, MergeAttempt, ReviewRequirementSnapshot) (bool, error)
+type MergePublication func(AccessService, PullRequest, MergeAttempt, ReviewRequirementSnapshot, AllowedMergeMethods) (bool, error)
 
 type MergeRunner interface {
 	Runner
 	CreateMergeCommit(context.Context, platformgit.MergeCommitRequest) (string, error)
+	CreateSquashCommit(context.Context, platformgit.MergeCommitRequest) (string, error)
+	CreateRebaseCommits(context.Context, platformgit.MergeCommitRequest) ([]string, error)
 	UpdateMergeRef(context.Context, platformgit.MergeRefUpdate) error
 	MergeCommitReachable(ctx context.Context, repositoryPath, targetOID, mergeOID string) (bool, error)
 }
@@ -83,9 +95,9 @@ type MergeInput struct {
 	RepositoryID string
 	Number       int64
 	Method       MergeMethod
-	// Author and Committer are resolved by the application from recorded
-	// identities. Actor independently identifies the account authorizing
-	// the merge and is the source of the merged-by and audit records.
+	// Author and Committer are resolved from recorded identities. Merge and
+	// squash use both. Rebase keeps each source author and uses Committer.
+	// Actor authorizes the merge and supplies the merged-by and audit records.
 	Author    platformgit.CommitIdentity
 	Committer platformgit.CommitIdentity
 	Request   audit.RequestContext
@@ -103,10 +115,15 @@ func (s *MergeService) Merge(ctx context.Context, input MergeInput) (PullRequest
 	if err := pr.Mergeable(); err != nil {
 		return PullRequest{}, err
 	}
-	if input.Method != "" && input.Method != MergeMethodCommit {
-		return PullRequest{}, ErrUnsupportedMergeMethod
-	}
 	head, err := requireMergeHeadRead(ctx, s.access, input.Actor, base, pr.HeadRepositoryID)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	methods, err := s.store.GetAllowedMergeMethods(ctx, base.ID)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	method, err := methods.selectMethod(input.Method)
 	if err != nil {
 		return PullRequest{}, err
 	}
@@ -143,19 +160,36 @@ func (s *MergeService) Merge(ctx context.Context, input MergeInput) (PullRequest
 		return PullRequest{}, err
 	}
 	mergedAt := time.Now().UTC().Truncate(time.Second)
-	commitOID, err := s.runner.CreateMergeCommit(ctx, platformgit.MergeCommitRequest{
+	actorID, kind, _, _ := audit.Actor(input.Actor.UserID, input.Actor.IsInstanceAdmin, input.Request)
+	attempt := MergeAttempt{
+		ID: newPullRequestIdentifier(), Method: method, MergedAt: mergedAt,
+		ActorID: actorID, ActorKind: kind, Request: input.Request,
+	}
+	// A merge or squash message uses the PR title and repository-local PR
+	// number. Squash omits the source commit subjects. Rebase keeps each
+	// original message in the replay.
+	request := platformgit.MergeCommitRequest{
 		RepositoryPath: basePath, HeadRepositoryPath: headPath,
 		BaseOID: pr.ResolvedBaseOID, HeadOID: pr.ResolvedHeadOID,
 		Author: input.Author, Committer: input.Committer, Time: mergedAt,
 		Message: fmt.Sprintf("%s (#%d)\n", pr.Title, pr.Number),
-	})
+	}
+	switch method {
+	case MergeMethodCommit:
+		attempt.CommitOID, err = s.runner.CreateMergeCommit(ctx, request)
+	case MergeMethodSquash:
+		attempt.CommitOID, err = s.runner.CreateSquashCommit(ctx, request)
+	case MergeMethodRebase:
+		attempt.ReplayedCommitOIDs, err = s.runner.CreateRebaseCommits(ctx, request)
+		if err == nil {
+			if len(attempt.ReplayedCommitOIDs) == 0 {
+				return PullRequest{}, ErrNoRebaseCommits
+			}
+			attempt.CommitOID = attempt.ReplayedCommitOIDs[len(attempt.ReplayedCommitOIDs)-1]
+		}
+	}
 	if err != nil {
 		return PullRequest{}, err
-	}
-	actorID, kind, _, _ := audit.Actor(input.Actor.UserID, input.Actor.IsInstanceAdmin, input.Request)
-	attempt := MergeAttempt{
-		ID: newPullRequestIdentifier(), CommitOID: commitOID, MergedAt: mergedAt,
-		ActorID: actorID, ActorKind: kind, Request: input.Request,
 	}
 	if err := s.store.PrepareMerge(ctx, pr, attempt); err != nil {
 		return PullRequest{}, err
@@ -163,7 +197,7 @@ func (s *MergeService) Merge(ctx context.Context, input MergeInput) (PullRequest
 
 	var refusal error
 	updated, err := s.store.CompleteMerge(ctx, base.ID, pr.Number, attempt.ID,
-		func(access AccessService, locked PullRequest, pending MergeAttempt, snapshot ReviewRequirementSnapshot) (bool, error) {
+		func(access AccessService, locked PullRequest, pending MergeAttempt, snapshot ReviewRequirementSnapshot, methods AllowedMergeMethods) (bool, error) {
 			if access == nil {
 				access = s.access
 			}
@@ -172,6 +206,10 @@ func (s *MergeService) Merge(ctx context.Context, input MergeInput) (PullRequest
 				return false, nil
 			}
 			if _, err := requireMergeHeadRead(ctx, access, input.Actor, base, locked.HeadRepositoryID); err != nil {
+				refusal = err
+				return false, nil
+			}
+			if _, err := methods.selectMethod(pending.Method); err != nil {
 				refusal = err
 				return false, nil
 			}
@@ -209,8 +247,8 @@ func (s *MergeService) Merge(ctx context.Context, input MergeInput) (PullRequest
 
 // ReconcileMerge resolves a pending publication after a crash or an ambiguous
 // write error. A caller with write access can retry it for the same PR. The
-// journal supplies the exact commit, original actor, and time. If that commit
-// is still reachable from the target, reconciliation records it as merged
+// journal supplies the final tip, method, original actor, and time. If that
+// tip is still reachable from the target, reconciliation records it as merged
 // without a Git write. If the target has history and lacks the candidate, the
 // attempt is cleared so the PR can be retried. Repair or restore an unreadable
 // target before retrying reconciliation.
@@ -224,7 +262,7 @@ func (s *MergeService) ReconcileMerge(ctx context.Context, input GetInput) (Pull
 		return PullRequest{}, err
 	}
 	return s.store.CompleteMerge(ctx, base.ID, input.Number, "",
-		func(_ AccessService, pr PullRequest, attempt MergeAttempt, _ ReviewRequirementSnapshot) (bool, error) {
+		func(_ AccessService, pr PullRequest, attempt MergeAttempt, _ ReviewRequirementSnapshot, _ AllowedMergeMethods) (bool, error) {
 			branch, err := branchName(pr.BaseRef, "")
 			if err != nil {
 				return false, err

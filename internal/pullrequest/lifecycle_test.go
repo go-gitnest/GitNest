@@ -3,6 +3,7 @@ package pullrequest
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -288,7 +289,7 @@ func TestRefreshComparisonUsesTheLifecycleSnapshotPathAndReadAuthorization(t *te
 		store.editCalls[0].Comparison == nil || store.editCalls[0].Comparison.PatchFingerprint == "" {
 		t.Fatalf("refresh = %+v, err=%v, edits=%+v", refreshed, err, store.editCalls)
 	}
-	if repeated, err := service.SynchronizeComparison(context.Background(), input); err != nil || repeated != refreshed || len(store.editCalls) != 1 {
+	if repeated, err := service.SynchronizeComparison(context.Background(), input); err != nil || !reflect.DeepEqual(repeated, refreshed) || len(store.editCalls) != 1 {
 		t.Fatalf("repeated refresh = %+v, err=%v, edits=%+v", repeated, err, store.editCalls)
 	}
 	access.levels[testRepoID] = repository.LevelNone
@@ -327,7 +328,7 @@ func TestSynchronizeComparisonHandlesConcurrentUpdates(t *testing.T) {
 			got, err := service.SynchronizeComparison(t.Context(), RefreshComparisonInput{
 				Actor: repository.User(testUserID, false), RepositoryID: pr.RepositoryID, Number: pr.Number,
 			})
-			if !errors.Is(err, test.wantErr) || (err == nil && got != store.rows[pr.Number]) {
+			if !errors.Is(err, test.wantErr) || (err == nil && !reflect.DeepEqual(got, store.rows[pr.Number])) {
 				t.Fatalf("synchronize with a concurrent update = %+v, %v, want error %v", got, err, test.wantErr)
 			}
 		})

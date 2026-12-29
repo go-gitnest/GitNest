@@ -3,6 +3,7 @@ package pullrequest
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -25,6 +26,7 @@ const pullRequestReadColumns = `pull_requests.id, pull_requests.repository_id,
 	pull_requests.closed_by, pull_requests.created_at, pull_requests.updated_at,
 	pull_requests.version, COALESCE(pull_requests.current_diff_version_id::text, ''),
 	pull_requests.merge_commit_oid, pull_requests.merged_at, pull_requests.merged_by,
+	COALESCE(pull_requests.merge_method, ''), to_json(pull_requests.replayed_commit_oids),
 	pull_requests.pending_merge IS NOT NULL`
 
 func readPullRequest(row interface{ Scan(...any) error }) (PullRequest, error) {
@@ -34,13 +36,14 @@ func readPullRequest(row interface{ Scan(...any) error }) (PullRequest, error) {
 		authorID, closedBy sql.NullString
 		mergeOID, mergedBy sql.NullString
 		closedAt, mergedAt sql.NullTime
+		replayedOIDs       []byte
 	)
 	if err := row.Scan(
 		&pr.ID, &pr.RepositoryID, &pr.Number, &authorID, &pr.Title, &pr.Body,
 		&pr.BaseRef, &pr.HeadRepositoryID, &pr.HeadRef, &pr.ResolvedBaseOID,
 		&pr.ResolvedHeadOID, &pr.MergeBaseOID, &state, &pr.Draft, &closedAt,
 		&closedBy, &pr.CreatedAt, &pr.UpdatedAt, &pr.Version, &pr.DiffVersionID,
-		&mergeOID, &mergedAt, &mergedBy, &pr.mergePending,
+		&mergeOID, &mergedAt, &mergedBy, &pr.MergeMethod, &replayedOIDs, &pr.mergePending,
 	); err != nil {
 		return PullRequest{}, err
 	}
@@ -53,11 +56,19 @@ func readPullRequest(row interface{ Scan(...any) error }) (PullRequest, error) {
 	}
 	pr.MergeCommitOID = mergeOID.String
 	pr.MergedBy = mergedBy.String
+	if len(replayedOIDs) != 0 {
+		if err := json.Unmarshal(replayedOIDs, &pr.ReplayedCommitOIDs); err != nil {
+			return PullRequest{}, fmt.Errorf("read replayed commit IDs: %w", err)
+		}
+	}
 	if mergedAt.Valid {
 		at := mergedAt.Time
 		pr.MergedAt = &at
 	}
 	pr.State = State(state)
+	if pr.State == StateMerged && pr.MergeMethod == "" {
+		pr.MergeMethod = MergeMethodCommit // W3.12 stored only the merge OID.
+	}
 	pr.BaseOID = pr.ResolvedBaseOID
 	pr.HeadOID = pr.ResolvedHeadOID
 	pr.MergeBase = pr.MergeBaseOID

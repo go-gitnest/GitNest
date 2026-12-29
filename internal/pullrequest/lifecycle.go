@@ -60,20 +60,22 @@ type PullRequest struct {
 	MergeBaseOID     string
 	// BaseOID, HeadOID, and MergeBase are compatibility aliases for callers
 	// that use the comparison service's field names.
-	BaseOID        string
-	HeadOID        string
-	MergeBase      string
-	State          State
-	Draft          bool
-	ClosedAt       *time.Time
-	ClosedBy       string
-	MergeCommitOID string
-	MergedAt       *time.Time
-	MergedBy       string
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	Version        int
-	mergePending   bool
+	BaseOID            string
+	HeadOID            string
+	MergeBase          string
+	State              State
+	Draft              bool
+	ClosedAt           *time.Time
+	ClosedBy           string
+	MergeMethod        MergeMethod
+	MergeCommitOID     string   // Final target tip for every merge method.
+	ReplayedCommitOIDs []string // Oldest first, present for rebase merges.
+	MergedAt           *time.Time
+	MergedBy           string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	Version            int
+	mergePending       bool
 	// DiffVersionID points at the immutable comparison currently recorded for
 	// this pull request. CurrentDiffVersion is loaded by the PostgreSQL store
 	// and is empty for older in-memory callers that do not persist versions.

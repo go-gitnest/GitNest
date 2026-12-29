@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,8 +66,7 @@ func TestMergeRefusals(t *testing.T) {
 		{"draft", func(f *mergeFixture) { f.store.pr.Draft = true }, ErrDraftNotMergeable},
 		{"read only", func(f *mergeFixture) { f.access.levels[mergeTestRepoID] = repository.LevelRead }, ErrForbidden},
 		{"private repository", func(f *mergeFixture) { delete(f.access.levels, mergeTestRepoID) }, ErrNotFound},
-		{"squash", func(f *mergeFixture) { f.input.Method = "squash" }, ErrUnsupportedMergeMethod},
-		{"rebase", func(f *mergeFixture) { f.input.Method = "rebase" }, ErrUnsupportedMergeMethod},
+		{"unknown method", func(f *mergeFixture) { f.input.Method = "fast-forward" }, ErrUnsupportedMergeMethod},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newMergeFixture(t, false, false)
@@ -139,11 +139,14 @@ func TestMergeRefMovedAfterVerification(t *testing.T) {
 }
 
 func TestMergeConflictLeavesTargetUntouched(t *testing.T) {
-	f := newMergeFixture(t, false, true)
-	if _, err := f.service.Merge(context.Background(), f.input); !errors.Is(err, ErrMergeConflict) {
-		t.Fatalf("merge = %v, want %v", err, ErrMergeConflict)
+	for _, method := range []MergeMethod{MergeMethodCommit, MergeMethodSquash, MergeMethodRebase} {
+		t.Run(string(method), func(t *testing.T) {
+			f := newMergeFixture(t, false, true)
+			f.input.Method = method
+			f.store.methods = AllowedMergeMethods{MergeCommit: true, Squash: true, Rebase: true}
+			f.assertMergeConflict(t)
+		})
 	}
-	f.assertUnpublished(t, f.git.base)
 }
 
 func TestMergeReviewRequirement(t *testing.T) {
@@ -184,15 +187,33 @@ func TestMergeRechecksWriteAccess(t *testing.T) {
 }
 
 func TestReconcileMergeAfterRefUpdate(t *testing.T) {
+	for _, method := range []MergeMethod{MergeMethodCommit, MergeMethodSquash, MergeMethodRebase} {
+		t.Run(string(method), func(t *testing.T) {
+			testReconcileMergeAfterRefUpdate(t, method)
+		})
+	}
+}
+
+func testReconcileMergeAfterRefUpdate(t *testing.T, method MergeMethod) {
+	t.Helper()
 	f := newMergeFixture(t, false, false)
+	f.store.methods = AllowedMergeMethods{MergeCommit: true, Squash: true, Rebase: true}
+	f.input.Method = method
+	if method == MergeMethodRebase {
+		f.store.pr.ResolvedHeadOID = f.git.appendHeadCommit(t)
+	}
 	ctx := context.Background()
 	f.store.failAfterPublish = true
 	if _, err := f.service.Merge(ctx, f.input); !errors.Is(err, ErrMergePending) {
 		t.Fatalf("interrupted merge = %v, want %v", err, ErrMergePending)
 	}
 	pending := f.store.attempt
-	if f.store.pr.State != StateOpen || !f.store.pr.mergePending || pending.CommitOID == "" {
+	if f.store.pr.State != StateOpen || !f.store.pr.mergePending || pending.CommitOID == "" || pending.Method != method {
 		t.Fatalf("interrupted state = %+v, attempt = %+v", f.store.pr, pending)
+	}
+	if method == MergeMethodRebase &&
+		(len(pending.ReplayedCommitOIDs) != 2 || pending.ReplayedCommitOIDs[1] != pending.CommitOID) {
+		t.Fatalf("interrupted replay = %+v", pending)
 	}
 	f.git.assertTarget(t, pending.CommitOID)
 	if _, err := f.service.Merge(ctx, f.input); !errors.Is(err, ErrMergePending) {
@@ -202,17 +223,19 @@ func TestReconcileMergeAfterRefUpdate(t *testing.T) {
 	// A subsequent commit keeps the published merge reachable. Recovery
 	// should record the original merge, even after the branch advances.
 	pushed := commitFixture(t, f.git.binary, f.git.basePath, "main", "subsequent commit\n", pending.CommitOID)
+	f.store.methods = AllowedMergeMethods{}
 	service := NewMergeService(f.access, f.store, f.runner, f.git.layout)
 	recovery := GetInput{Actor: repository.User("recovery-user", false), RepositoryID: f.input.RepositoryID, Number: f.input.Number}
 	for range 2 {
 		pr, err := service.ReconcileMerge(ctx, recovery)
-		if err != nil || pr.State != StateMerged || pr.MergeCommitOID != pending.CommitOID ||
+		if err != nil || pr.State != StateMerged || pr.MergeMethod != method || pr.MergeCommitOID != pending.CommitOID ||
+			!slices.Equal(pr.ReplayedCommitOIDs, pending.ReplayedCommitOIDs) ||
 			pr.MergedAt == nil || !pr.MergedAt.Equal(pending.MergedAt) || pr.MergedBy != f.input.Actor.UserID || pr.Version != 2 {
 			t.Fatalf("reconciled pull request = %+v, %v", pr, err)
 		}
 	}
 	f.git.assertTarget(t, pushed)
-	if f.runner.updates != 1 || f.git.git(t, f.git.basePath, "", "rev-list", "--count", "--merges", "refs/heads/main") != "1" {
+	if f.runner.updates != 1 {
 		t.Fatal("reconciliation published a second merge")
 	}
 }
@@ -235,7 +258,7 @@ func newMergeFixture(t *testing.T, fork, conflict bool) mergeFixture {
 	git := newMergeGitFixture(t, mergeTestRepoID, headID, conflict)
 	input := mergeTestInput(repository.User(testUserID, false), mergeTestRepoID, 1)
 	access := &lifecycleAccessFake{levels: map[string]repository.Level{mergeTestRepoID: repository.LevelWrite, mergeTestForkID: repository.LevelRead}}
-	store := &mergeTestStore{pr: PullRequest{
+	store := &mergeTestStore{methods: AllowedMergeMethods{MergeCommit: true}, pr: PullRequest{
 		ID: "pr", Number: input.Number, RepositoryID: input.RepositoryID, HeadRepositoryID: headID,
 		AuthorID: "author", Title: "Join the branches", BaseRef: "main", HeadRef: "feature",
 		ResolvedBaseOID: git.base, ResolvedHeadOID: git.head, MergeBaseOID: git.common, State: StateOpen, Version: 1,
@@ -312,12 +335,21 @@ func newMergeGitFixture(t *testing.T, baseID, headID string, conflict bool) merg
 
 func (f mergeGitFixture) git(t *testing.T, path, input string, args ...string) string {
 	t.Helper()
+	return f.gitWithEnv(t, path, input, nil, args...)
+}
+
+func (f mergeGitFixture) gitWithEnv(t *testing.T, path, input string, extra map[string]string, args ...string) string {
+	t.Helper()
 	cmd := exec.Command(f.binary, args...)
 	cmd.Dir = path
-	cmd.Env = platformgit.Environment(map[string]string{
+	env := map[string]string{
 		"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
 		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com",
-	})
+	}
+	for name, value := range extra {
+		env[name] = value
+	}
+	cmd.Env = platformgit.Environment(env)
 	cmd.Stdin = strings.NewReader(input)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -335,7 +367,8 @@ func (f mergeGitFixture) assertTarget(t *testing.T, want string) {
 
 func (f mergeGitFixture) assertMerged(t *testing.T, pr PullRequest, input MergeInput) {
 	t.Helper()
-	if pr.State != StateMerged || pr.MergeCommitOID == "" || pr.MergedAt == nil || pr.MergedBy != input.Actor.UserID {
+	if pr.State != StateMerged || pr.MergeMethod != MergeMethodCommit || pr.MergeCommitOID == "" ||
+		len(pr.ReplayedCommitOIDs) != 0 || pr.MergedAt == nil || pr.MergedBy != input.Actor.UserID {
 		t.Fatalf("merged pull request = %+v", pr)
 	}
 	f.assertTarget(t, pr.MergeCommitOID)
@@ -380,9 +413,19 @@ type mergeTestStore struct {
 	pr               PullRequest
 	attempt          MergeAttempt
 	requirement      ReviewRequirement
+	methods          AllowedMergeMethods
 	afterPrepare     func()
 	failAfterPublish bool
 	reads            int
+}
+
+func (s *mergeTestStore) GetAllowedMergeMethods(context.Context, string) (AllowedMergeMethods, error) {
+	return s.methods, nil
+}
+
+func (s *mergeTestStore) SetAllowedMergeMethods(_ context.Context, input StoreSetAllowedMergeMethods) (AllowedMergeMethods, error) {
+	s.methods = input.Methods
+	return s.methods, nil
 }
 
 func (s *mergeTestStore) Get(_ context.Context, repositoryID string, number int64) (PullRequest, error) {
@@ -422,7 +465,7 @@ func (s *mergeTestStore) CompleteMerge(_ context.Context, _ string, _ int64, att
 	if !s.pr.mergePending {
 		return s.pr, nil
 	}
-	applied, err := publish(nil, s.pr, s.attempt, s.snapshot())
+	applied, err := publish(nil, s.pr, s.attempt, s.snapshot(), s.methods)
 	if err != nil {
 		return PullRequest{}, err
 	}
@@ -432,6 +475,7 @@ func (s *mergeTestStore) CompleteMerge(_ context.Context, _ string, _ int64, att
 	}
 	if applied {
 		s.pr.State, s.pr.MergeCommitOID = StateMerged, s.attempt.CommitOID
+		s.pr.MergeMethod, s.pr.ReplayedCommitOIDs = s.attempt.Method, s.attempt.ReplayedCommitOIDs
 		at := s.attempt.MergedAt
 		s.pr.MergedAt, s.pr.MergedBy = &at, s.attempt.ActorID
 		s.pr.Version++
