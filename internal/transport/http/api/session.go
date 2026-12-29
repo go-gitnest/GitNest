@@ -83,7 +83,13 @@ const maxRequestBody = 64 << 10
 // message can point at. A caller staring at "could not be read" has no way to
 // find the typo.
 func decodeJSON(w http.ResponseWriter, r *http.Request, target any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
+	return decodeJSONWithLimit(w, r, target, maxRequestBody)
+}
+
+// decodeJSONWithLimit is decodeJSON with a caller-chosen body bound, for the
+// endpoints whose legitimate body is larger than the default cap.
+func decodeJSONWithLimit(w http.ResponseWriter, r *http.Request, target any, limit int64) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 
@@ -196,6 +202,34 @@ func statusFor(err error) (int, string) {
 	case errors.Is(err, pullrequest.ErrInvalidCheckName), errors.Is(err, pullrequest.ErrInvalidCheckHead),
 		errors.Is(err, pullrequest.ErrInvalidCheckStatus), errors.Is(err, pullrequest.ErrInvalidCheckConclusion),
 		errors.Is(err, pullrequest.ErrInvalidCheckDetailsURL):
+		return http.StatusUnprocessableEntity, err.Error()
+	case errors.Is(err, pullrequest.ErrAnonymousAuthor), errors.Is(err, pullrequest.ErrAnonymousReviewer),
+		errors.Is(err, pullrequest.ErrAnonymousReviewComment):
+		return http.StatusUnauthorized, err.Error()
+	case errors.Is(err, pullrequest.ErrConflict), errors.Is(err, pullrequest.ErrAlreadyMerged),
+		errors.Is(err, pullrequest.ErrDraftNotMergeable), errors.Is(err, pullrequest.ErrClosedNotMergeable),
+		errors.Is(err, pullrequest.ErrMergePending), errors.Is(err, pullrequest.ErrMergeabilityUnknown),
+		errors.Is(err, pullrequest.ErrBaseRefMoved), errors.Is(err, pullrequest.ErrMergeConflict),
+		errors.Is(err, pullrequest.ErrCheckRequirementsUnmet), errors.Is(err, pullrequest.ErrReviewRequirementUnmet),
+		errors.Is(err, pullrequest.ErrIdenticalMergeTips), errors.Is(err, pullrequest.ErrNoRebaseCommits),
+		errors.Is(err, pullrequest.ErrMergeTargetMismatch):
+		// 409 rather than 422, on the milestone precedent: the request is
+		// well formed and names a real pull request, but its current state
+		// conflicts with the operation. Retrying after the state changes —
+		// a head update, a finished computation, a passing check — is the
+		// client's move.
+		return http.StatusConflict, err.Error()
+	case errors.Is(err, pullrequest.ErrComparisonUnavailable):
+		return http.StatusServiceUnavailable, "the pull-request comparison is unavailable"
+	case errors.Is(err, pullrequest.ErrInvalidTitle), errors.Is(err, pullrequest.ErrInvalidBody),
+		errors.Is(err, pullrequest.ErrIdenticalRefs), errors.Is(err, pullrequest.ErrAlreadyInState),
+		errors.Is(err, pullrequest.ErrAlreadyDraft), errors.Is(err, pullrequest.ErrAlreadyReady),
+		errors.Is(err, pullrequest.ErrNoChange), errors.Is(err, pullrequest.ErrInvalidState),
+		errors.Is(err, pullrequest.ErrUnsupportedMergeMethod), errors.Is(err, pullrequest.ErrMergeMethodDisabled),
+		errors.Is(err, pullrequest.ErrInvalidReviewState), errors.Is(err, pullrequest.ErrInvalidReviewBody),
+		errors.Is(err, pullrequest.ErrSelfReviewDecision), errors.Is(err, pullrequest.ErrClosedReviewDecision),
+		errors.Is(err, pullrequest.ErrInvalidReviewAnchor), errors.Is(err, pullrequest.ErrInvalidReviewComment),
+		errors.Is(err, pullrequest.ErrReviewCommentDeleted), errors.Is(err, pullrequest.ErrInvalidDiffCursor):
 		return http.StatusUnprocessableEntity, err.Error()
 
 	// The issue domain. The mapping lives here with the rest so there is one place that turns a

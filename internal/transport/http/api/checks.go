@@ -11,12 +11,16 @@ import (
 // RegisterCheckRuns mounts the ingestion route reserved for Actions.
 func RegisterCheckRuns(mux *http.ServeMux, accounts AccountService, owners RepositoryOwnerLookup, repositories RepositoryService, service pullrequest.CheckRunService) {
 	mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/pulls/{number}/check-runs", func(w http.ResponseWriter, r *http.Request) {
-		user, digest, ok := requireSession(w, r, accounts)
-		if !ok || !requireCSRF(w, r, digest) {
-			return
-		}
+		// The repository resolves before the session is demanded, so an
+		// anonymous caller on a private repository receives the same
+		// not-found as every other pull-request endpoint rather than a
+		// 401 that confirms the repository exists.
 		row, _, _, ok := resolveRepository(w, r, accounts, owners, repositories, repository.LevelNone)
 		if !ok {
+			return
+		}
+		user, digest, ok := requireSession(w, r, accounts)
+		if !ok || !requireCSRF(w, r, digest) {
 			return
 		}
 		number, err := strconv.ParseInt(r.PathValue("number"), 10, 64)
