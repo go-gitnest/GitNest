@@ -75,8 +75,16 @@ func (s *PostgresStore) ListReviews(ctx context.Context, pullRequestID string) (
 	if s == nil || s.db == nil {
 		return nil, errReviewStore
 	}
+	return listReviews(ctx, s.db, pullRequestID)
+}
+
+type reviewQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func listReviews(ctx context.Context, queryer reviewQueryer, pullRequestID string) ([]Review, error) {
 	// The reviews_pull_request_id_created_at_idx index provides this order.
-	rows, err := s.db.QueryContext(ctx, `SELECT `+reviewReadColumns+` FROM reviews
+	rows, err := queryer.QueryContext(ctx, `SELECT `+reviewReadColumns+` FROM reviews
 		WHERE pull_request_id = $1 ORDER BY created_at DESC, id DESC`, pullRequestID)
 	if err != nil {
 		return nil, fmt.Errorf("list pull-request reviews: %w", err)
