@@ -42,7 +42,20 @@ export function App({ boot }: AppProps): ReactElement {
   return (
     <div className="app">
       <header className="app-header">
-        <h1>{account ? t('app.signed_in_as', account) : t('app.name')}</h1>
+        <span className="app-logo" aria-hidden="true">
+          <svg viewBox="0 0 16 16" width="32" height="32" fill="currentColor">
+            <path d="M8 0a8 8 0 1 0 0 16A8 8 0 0 0 8 0Zm3.7 6.3c-.2-.6-.7-1-1.3-1.1A4.6 4.6 0 0 0 8 4.4c-.9 0-1.7.3-2.4.8-.6.1-1.1.5-1.3 1.1-.3.9.1 1.9.9 2.4-.1.3-.1.6 0 .9L4.6 11c-.1.4.3.7.6.5L7 10.6c.3.1.6.1 1 .1s.7 0 1-.1l1.8.9c.3.2.7-.1.6-.5l-.6-1.4c.1-.3.1-.6 0-.9.8-.5 1.2-1.5.9-2.4Z" />
+          </svg>
+        </span>
+        <h1 className="app-breadcrumb">
+          {account ? t('app.signed_in_as', account) : t('app.name')}
+          {boot.area === 'settings' && boot.owner && boot.repo ? (
+            <span className="breadcrumb-repo">
+              {' / '}
+              <strong>{boot.repo}</strong>
+            </span>
+          ) : null}
+        </h1>
         <div className="app-header-actions">
           <label className="theme-picker">
             {t('app.theme.label')}
@@ -64,6 +77,19 @@ export function App({ boot }: AppProps): ReactElement {
           ) : null}
         </div>
       </header>
+
+      {boot.area === 'settings' || boot.area === 'diff' ? (
+        <nav className="repo-tabs" aria-hidden="true">
+          <span className="repo-tab">{t('app.tab.code')}</span>
+          <span className="repo-tab">{t('app.tab.issues')}</span>
+          <span className={`repo-tab${boot.area === 'diff' ? ' is-active' : ''}`}>
+            {t('app.tab.pull_requests')}
+          </span>
+          <span className={`repo-tab${boot.area === 'settings' ? ' is-active' : ''}`}>
+            {t('app.tab.settings')}
+          </span>
+        </nav>
+      ) : null}
 
       {boot.area === 'create' ? (
         <>
