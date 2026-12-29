@@ -47,6 +47,15 @@ type ReviewThread struct {
 	ID            string
 	PullRequestID string
 	Anchor        ReviewAnchor
+	// AnchorFingerprint is server-derived line evidence kept beside the public
+	// path/side/line anchor. It prevents a same-number replacement from being
+	// silently treated as the original line.
+	AnchorFingerprint string `json:"-"`
+	// DiffVersionID and DiffVersion preserve the comparison the reviewer saw.
+	// Outdated is computed atomically when the lifecycle comparison changes.
+	DiffVersionID string
+	DiffVersion   DiffVersion
+	Outdated      bool
 	CreatedAt     time.Time
 	ResolvedAt    *time.Time
 	ResolvedBy    string
@@ -67,14 +76,22 @@ type ReviewComment struct {
 	DeletedAt *time.Time
 	DeletedBy string
 	Version   int
+	// Comment anchors belong to their thread. These fields mirror the thread
+	// result so a comment-level API can collapse outdated comments without
+	// reloading its parent thread.
+	DiffVersionID string
+	DiffVersion   DiffVersion
+	Outdated      bool
 }
 
 type StoreCreateReviewThread struct {
-	ThreadID        string
-	PullRequestID   string
-	Anchor          ReviewAnchor
-	Comment         ReviewComment
-	ExpectedVersion int
+	ThreadID          string
+	PullRequestID     string
+	Anchor            ReviewAnchor
+	Comment           ReviewComment
+	ExpectedVersion   int
+	DiffVersionID     string
+	AnchorFingerprint string
 }
 
 type StoreEditReviewComment struct {
@@ -119,6 +136,8 @@ type CreateReviewThreadInput struct {
 	Number       int64
 	Anchor       ReviewAnchor
 	Body         string
+	// DiffVersionID identifies the diff the reviewer saw, including base-only changes.
+	DiffVersionID string
 }
 
 func (s *LifecycleService) CreateReviewThread(ctx context.Context, input CreateReviewThreadInput) (ReviewThread, error) {
@@ -129,15 +148,28 @@ func (s *LifecycleService) CreateReviewThread(ctx context.Context, input CreateR
 	if !input.Anchor.valid() {
 		return ReviewThread{}, ErrInvalidReviewAnchor
 	}
-	if input.Anchor.HeadOID != pr.ResolvedHeadOID {
+	if input.Anchor.HeadOID != pr.ResolvedHeadOID || (input.DiffVersionID != "" && input.DiffVersionID != pr.DiffVersionID) {
 		return ReviewThread{}, ErrConflict
 	}
 	if !validReviewComment(input.Body) {
 		return ReviewThread{}, ErrInvalidReviewComment
 	}
+	anchorFingerprint := ""
+	if s.comparison != nil {
+		// A live comparison can supply evidence only if it still describes the
+		// recorded snapshot. An anchor without evidence becomes outdated when
+		// the snapshot changes.
+		if comparison, compareErr := s.comparison.Compare(ctx, CompareInput{
+			Actor: input.Actor, BaseRepositoryID: pr.RepositoryID, HeadRepositoryID: pr.HeadRepositoryID,
+			BaseRef: pr.BaseRef, HeadRef: pr.HeadRef, PullRequestID: pr.ID,
+		}); compareErr == nil && comparison.BaseOID == pr.ResolvedBaseOID && comparison.HeadOID == pr.ResolvedHeadOID {
+			anchorFingerprint = comparisonAnchorFingerprint(comparison, input.Anchor)
+		}
+	}
 	threadID := newPullRequestIdentifier()
 	return store.CreateReviewThread(ctx, StoreCreateReviewThread{
 		ThreadID: threadID, PullRequestID: pr.ID, ExpectedVersion: pr.Version, Anchor: input.Anchor,
+		DiffVersionID: pr.DiffVersionID, AnchorFingerprint: anchorFingerprint,
 		Comment: ReviewComment{ID: newPullRequestIdentifier(), ThreadID: threadID, AuthorID: input.Actor.UserID, Body: input.Body},
 	})
 }
@@ -154,7 +186,21 @@ func (s *LifecycleService) ListReviewThreads(ctx context.Context, input ListRevi
 	if err != nil {
 		return nil, err
 	}
-	return store.ListReviewThreads(ctx, pr.ID, input.UnresolvedOnly)
+	threads, err := store.ListReviewThreads(ctx, pr.ID, input.UnresolvedOnly)
+	if err != nil {
+		return nil, err
+	}
+	// Storage owns the atomic freshness update. Mirroring the parent context
+	// into each comment keeps service results useful to transports that render a
+	// comment without its enclosing thread.
+	for index := range threads {
+		for comment := range threads[index].Comments {
+			threads[index].Comments[comment].DiffVersionID = threads[index].DiffVersionID
+			threads[index].Comments[comment].DiffVersion = threads[index].DiffVersion
+			threads[index].Comments[comment].Outdated = threads[index].Outdated
+		}
+	}
+	return threads, nil
 }
 
 type ReplyToReviewThreadInput struct {

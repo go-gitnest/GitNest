@@ -270,3 +270,25 @@ func TestBaseEditRecomparesAndListPassesFilters(t *testing.T) {
 		t.Fatalf("list filters = %+v", store.lastList)
 	}
 }
+
+func TestRefreshComparisonUsesTheLifecycleSnapshotPathAndReadAuthorization(t *testing.T) {
+	service, store, comparison, access := lifecycleFixture()
+	pr := createLifecyclePR(t, service, false)
+	comparison.comparison = Comparison{BaseOID: "new-base", HeadOID: "new-head", MergeBaseOID: "new-merge"}
+	refreshed, err := service.RefreshComparison(context.Background(), RefreshComparisonInput{
+		Actor: repository.User(testUserID, false), RepositoryID: testRepoID, Number: pr.Number,
+	})
+	if err != nil || refreshed.ResolvedHeadOID != "new-head" || len(store.editCalls) != 1 ||
+		store.editCalls[0].Comparison == nil || store.editCalls[0].Comparison.PatchFingerprint == "" {
+		t.Fatalf("refresh = %+v, err=%v, edits=%+v", refreshed, err, store.editCalls)
+	}
+	access.levels[testRepoID] = repository.LevelNone
+	if _, err := service.RefreshComparison(context.Background(), RefreshComparisonInput{
+		Actor: repository.User("outsider", false), RepositoryID: testRepoID, Number: pr.Number,
+	}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("denied refresh = %v, want ErrNotFound", err)
+	}
+	if len(comparison.calls) != 2 {
+		t.Fatalf("denied refresh reached comparison: %d calls", len(comparison.calls))
+	}
+}

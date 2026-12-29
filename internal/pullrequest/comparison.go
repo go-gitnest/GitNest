@@ -128,6 +128,7 @@ type Comparison struct {
 	ChangedFileCount int
 	Additions        int
 	Deletions        int
+	PatchFingerprint string
 	Diff             platformgit.DiffResult
 	Truncated        bool
 }
@@ -223,6 +224,7 @@ func (s *Service) Compare(ctx context.Context, input CompareInput) (Comparison, 
 		Diff:             diff,
 		Truncated:        diff.Truncated,
 	}
+	comparison.PatchFingerprint = comparisonPatchFingerprint(comparison)
 	if s.store != nil {
 		if err := s.store.SaveComparison(ctx, comparison); err != nil {
 			return Comparison{}, err

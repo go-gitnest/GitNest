@@ -69,6 +69,12 @@ type PullRequest struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 	Version   int
+	// DiffVersionID points at the immutable comparison currently recorded for
+	// this pull request. CurrentDiffVersion is loaded by the PostgreSQL store
+	// and is empty for older in-memory callers that do not persist versions.
+	DiffVersionID      string
+	CurrentDiffVersion DiffVersion
+	DiffVersion        DiffVersion
 }
 
 func (p PullRequest) IsOpen() bool { return p.State == StateOpen }
@@ -123,7 +129,9 @@ type StoreCreate struct {
 }
 
 // StoreEdit carries the complete new projection. Comparison is nil for a
-// title/body-only edit and non-nil when the base ref changed.
+// title/body-only edit and non-nil when the recorded base or head comparison
+// changed. The store records the new immutable diff version in this same
+// transaction and updates thread freshness there.
 type StoreEdit struct {
 	RepositoryID    string
 	Number          int64
@@ -289,6 +297,10 @@ func (s *LifecycleService) Create(ctx context.Context, input CreateInput) (PullR
 		comparison.MergeBaseOID = comparison.MergeBase
 	}
 	id := newPullRequestIdentifier()
+	comparison.PullRequestID = id
+	if comparison.PatchFingerprint == "" {
+		comparison.PatchFingerprint = comparisonPatchFingerprint(comparison)
+	}
 	event := s.event(input.Actor, audit.ActionPullRequestOpened, input.Request, id)
 	event.Detail = map[string]any{
 		"number": 0, "title": title, "state": string(StateOpen), "draft": input.Draft,
@@ -311,6 +323,120 @@ func (s *LifecycleService) Get(ctx context.Context, input GetInput) (PullRequest
 		return PullRequest{}, err
 	}
 	return s.store.Get(ctx, input.RepositoryID, input.Number)
+}
+
+// DiffVersionStore reads immutable snapshots after service authorization.
+type DiffVersionStore interface {
+	ListDiffVersions(context.Context, string) ([]DiffVersion, error)
+	GetDiffVersion(context.Context, string) (DiffVersion, error)
+}
+
+func (s *LifecycleService) ListDiffVersions(ctx context.Context, input GetInput) ([]DiffVersion, error) {
+	pr, err := s.getForDiffHistory(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	store, ok := s.store.(DiffVersionStore)
+	if !ok {
+		return nil, errors.New("pull-request diff versions are not configured")
+	}
+	return store.ListDiffVersions(ctx, pr.ID)
+}
+
+type GetDiffVersionInput struct {
+	GetInput
+	VersionID string
+}
+
+func (s *LifecycleService) GetDiffVersion(ctx context.Context, input GetDiffVersionInput) (DiffVersion, error) {
+	pr, err := s.getForDiffHistory(ctx, input.GetInput)
+	if err != nil {
+		return DiffVersion{}, err
+	}
+	store, ok := s.store.(DiffVersionStore)
+	if !ok {
+		return DiffVersion{}, errors.New("pull-request diff versions are not configured")
+	}
+	return diffVersionForPullRequest(ctx, store, pr.ID, input.VersionID)
+}
+
+func (s *LifecycleService) getForDiffHistory(ctx context.Context, input GetInput) (PullRequest, error) {
+	pr, err := s.Get(ctx, input)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if pr.HeadRepositoryID != pr.RepositoryID {
+		if _, _, err := s.require(ctx, input.Actor, pr.HeadRepositoryID, repository.LevelRead); err != nil {
+			return PullRequest{}, err
+		}
+	}
+	return pr, nil
+}
+
+func diffVersionForPullRequest(ctx context.Context, store DiffVersionStore, pullRequestID, versionID string) (DiffVersion, error) {
+	id, err := uuid.Parse(versionID)
+	if err != nil {
+		return DiffVersion{}, ErrNotFound
+	}
+	version, err := store.GetDiffVersion(ctx, id.String())
+	if err != nil {
+		return DiffVersion{}, err
+	}
+	if version.PullRequestID != pullRequestID {
+		return DiffVersion{}, ErrNotFound
+	}
+	return version, nil
+}
+
+// RefreshComparison re-resolves the existing refs and feeds a changed result
+// through StoreEdit. This is the lifecycle hook for a push or force push. It
+// deliberately uses the same optimistic version and transactional update path
+// as a base-ref edit, so diff versions and thread freshness cannot diverge.
+type RefreshComparisonInput struct {
+	Actor        repository.Principal
+	RepositoryID string
+	Number       int64
+}
+
+func (s *LifecycleService) RefreshComparison(ctx context.Context, input RefreshComparisonInput) (PullRequest, error) {
+	existing, _, err := s.authorizeChange(ctx, input.Actor, input.RepositoryID, input.Number)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if s.comparison == nil {
+		return PullRequest{}, errors.New("pull-request comparison service is not configured")
+	}
+	resolved, err := s.comparison.Compare(ctx, CompareInput{
+		Actor: input.Actor, BaseRepositoryID: existing.RepositoryID, HeadRepositoryID: existing.HeadRepositoryID,
+		BaseRef: existing.BaseRef, HeadRef: existing.HeadRef, PullRequestID: existing.ID,
+	})
+	if err != nil {
+		return PullRequest{}, err
+	}
+	resolved.BaseRepositoryID = existing.RepositoryID
+	resolved.HeadRepositoryID = existing.HeadRepositoryID
+	resolved.BaseRef = existing.BaseRef
+	resolved.HeadRef = existing.HeadRef
+	if resolved.MergeBaseOID == "" {
+		resolved.MergeBaseOID = resolved.MergeBase
+	}
+	if resolved.PatchFingerprint == "" {
+		resolved.PatchFingerprint = comparisonPatchFingerprint(resolved)
+	}
+	if resolved.BaseOID == existing.ResolvedBaseOID && resolved.HeadOID == existing.ResolvedHeadOID &&
+		resolved.PatchFingerprint == existing.CurrentDiffVersion.PatchFingerprint {
+		return existing, nil
+	}
+	return s.store.Edit(ctx, StoreEdit{
+		RepositoryID: input.RepositoryID, Number: input.Number, ActorID: input.Actor.UserID,
+		Title: existing.Title, Body: existing.Body, ExpectedVersion: existing.Version, Comparison: &resolved,
+	})
+}
+
+// SynchronizeComparison is a descriptive alias for workers that process a
+// repository push notification.
+func (s *LifecycleService) SynchronizeComparison(ctx context.Context, input RefreshComparisonInput) (PullRequest, error) {
+	return s.RefreshComparison(ctx, input)
 }
 
 type ListInput struct {
@@ -407,6 +533,9 @@ func (s *LifecycleService) Edit(ctx context.Context, input EditInput) (PullReque
 			resolved.HeadRef = existing.HeadRef
 			if resolved.MergeBaseOID == "" {
 				resolved.MergeBaseOID = resolved.MergeBase
+			}
+			if resolved.PatchFingerprint == "" {
+				resolved.PatchFingerprint = comparisonPatchFingerprint(resolved)
 			}
 			comparison = &resolved
 		}

@@ -23,7 +23,7 @@ const pullRequestReadColumns = `pull_requests.id, pull_requests.repository_id,
 	pull_requests.resolved_head_oid, pull_requests.merge_base_oid,
 	pull_requests.state, pull_requests.draft, pull_requests.closed_at,
 	pull_requests.closed_by, pull_requests.created_at, pull_requests.updated_at,
-	pull_requests.version`
+	pull_requests.version, COALESCE(pull_requests.current_diff_version_id::text, '')`
 
 func readPullRequest(row interface{ Scan(...any) error }) (PullRequest, error) {
 	var (
@@ -36,7 +36,7 @@ func readPullRequest(row interface{ Scan(...any) error }) (PullRequest, error) {
 		&pr.ID, &pr.RepositoryID, &pr.Number, &authorID, &pr.Title, &pr.Body,
 		&pr.BaseRef, &pr.HeadRepositoryID, &pr.HeadRef, &pr.ResolvedBaseOID,
 		&pr.ResolvedHeadOID, &pr.MergeBaseOID, &state, &pr.Draft, &closedAt,
-		&closedBy, &pr.CreatedAt, &pr.UpdatedAt, &pr.Version,
+		&closedBy, &pr.CreatedAt, &pr.UpdatedAt, &pr.Version, &pr.DiffVersionID,
 	); err != nil {
 		return PullRequest{}, err
 	}
@@ -95,11 +95,25 @@ func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (PullRequ
 		input.Comparison.HeadRef, baseOID, headOID, mergeBaseOID, input.Draft); err != nil {
 		return PullRequest{}, fmt.Errorf("insert pull request: %w", err)
 	}
+	diffVersionID := newPullRequestIdentifier()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO pull_request_versions (id, pull_request_id, base_oid, head_oid, patch_fingerprint)
+		VALUES ($1, $2, $3, $4, $5)`, diffVersionID, input.ID, baseOID, headOID,
+		comparisonPatchFingerprint(input.Comparison)); err != nil {
+		return PullRequest{}, fmt.Errorf("insert pull-request diff version: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE pull_requests SET current_diff_version_id = $2 WHERE id = $1`, input.ID, diffVersionID); err != nil {
+		return PullRequest{}, fmt.Errorf("set current pull-request diff version: %w", err)
+	}
 	created, err := readPullRequest(tx.QueryRowContext(ctx,
 		`SELECT `+pullRequestReadColumns+` FROM pull_requests WHERE pull_requests.id = $1`, input.ID))
 	if err != nil {
 		return PullRequest{}, fmt.Errorf("read inserted pull request: %w", err)
 	}
+	if err := loadDiffVersion(ctx, tx, &created.DiffVersionID, &created.CurrentDiffVersion); err != nil {
+		return PullRequest{}, err
+	}
+	created.DiffVersion = created.CurrentDiffVersion
 	if err := recordEvent(ctx, tx, input.Event); err != nil {
 		return PullRequest{}, err
 	}
@@ -122,6 +136,10 @@ func (s *PostgresStore) Get(ctx context.Context, repositoryID string, number int
 	if err != nil {
 		return PullRequest{}, fmt.Errorf("read pull request: %w", err)
 	}
+	if err := loadDiffVersion(ctx, s.db, &pr.DiffVersionID, &pr.CurrentDiffVersion); err != nil {
+		return PullRequest{}, err
+	}
+	pr.DiffVersion = pr.CurrentDiffVersion
 	return pr, nil
 }
 
@@ -172,12 +190,22 @@ func (s *PostgresStore) List(ctx context.Context, query StoreList) (Page, error)
 	if err := rows.Err(); err != nil {
 		return Page{}, fmt.Errorf("list pull requests: %w", err)
 	}
+	if err := rows.Close(); err != nil {
+		return Page{}, fmt.Errorf("close pull requests: %w", err)
+	}
 	if len(page.PullRequests) > limit {
 		page.HasMore = true
 		page.PullRequests = page.PullRequests[:limit]
 		last := page.PullRequests[len(page.PullRequests)-1]
 		cursor := SortKeyOf(last)
 		page.Next = &cursor
+	}
+	for index := range page.PullRequests {
+		pr := &page.PullRequests[index]
+		if err := loadDiffVersion(ctx, s.db, &pr.DiffVersionID, &pr.CurrentDiffVersion); err != nil {
+			return Page{}, err
+		}
+		pr.DiffVersion = pr.CurrentDiffVersion
 	}
 	return page, nil
 }
@@ -191,42 +219,93 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (PullRequest,
 		return PullRequest{}, fmt.Errorf("begin pull-request edit: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	var id string
-	var query string
-	var args []any
-	if input.Comparison == nil {
-		query = `UPDATE pull_requests SET title = $3, body = $4, version = version + 1, updated_at = NOW()
-			WHERE repository_id = $1 AND number = $2 AND version = $5 RETURNING id`
-		args = []any{input.RepositoryID, input.Number, input.Title, input.Body, input.ExpectedVersion}
-	} else {
-		c := input.Comparison
-		query = `UPDATE pull_requests SET title = $3, body = $4, base_ref = $5,
-			resolved_base_oid = $6, resolved_head_oid = $7, merge_base_oid = $8,
-			version = version + 1, updated_at = NOW()
-			WHERE repository_id = $1 AND number = $2 AND version = $9 RETURNING id`
-		args = []any{input.RepositoryID, input.Number, input.Title, input.Body, c.BaseRef,
-			c.BaseOID, c.HeadOID, c.MergeBaseOID, input.ExpectedVersion}
-	}
-	if err := tx.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
+	var (
+		id, currentDiffVersionID, currentBaseRef, currentHeadRepositoryID, currentHeadRef string
+		currentVersion                                                                    int
+	)
+	if err := tx.QueryRowContext(ctx, `
+		SELECT id, version, COALESCE(current_diff_version_id::text, ''), base_ref,
+			head_repository_id, head_ref
+		FROM pull_requests WHERE repository_id = $1 AND number = $2 FOR UPDATE`,
+		input.RepositoryID, input.Number).Scan(&id, &currentVersion, &currentDiffVersionID,
+		&currentBaseRef, &currentHeadRepositoryID, &currentHeadRef); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			var exists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-				SELECT 1 FROM pull_requests WHERE repository_id = $1 AND number = $2
-			)`, input.RepositoryID, input.Number).Scan(&exists); err != nil {
-				return PullRequest{}, fmt.Errorf("check for pull request after edit conflict: %w", err)
-			}
-			if !exists {
-				return PullRequest{}, ErrNotFound
-			}
-			return PullRequest{}, ErrConflict
+			return PullRequest{}, ErrNotFound
 		}
-		return PullRequest{}, fmt.Errorf("edit pull request: %w", err)
+		return PullRequest{}, fmt.Errorf("lock pull request for edit: %w", err)
+	}
+	if currentVersion != input.ExpectedVersion {
+		return PullRequest{}, ErrConflict
+	}
+
+	if input.Comparison == nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE pull_requests
+			SET title = $2, body = $3, version = version + 1, updated_at = NOW()
+			WHERE id = $1 AND version = $4`, id, input.Title, input.Body, input.ExpectedVersion); err != nil {
+			return PullRequest{}, fmt.Errorf("edit pull request: %w", err)
+		}
+	} else {
+		c := *input.Comparison
+		baseRef := c.BaseRef
+		if baseRef == "" {
+			baseRef = currentBaseRef
+		}
+		headRepositoryID := c.HeadRepositoryID
+		if headRepositoryID == "" {
+			headRepositoryID = currentHeadRepositoryID
+		}
+		headRef := c.HeadRef
+		if headRef == "" {
+			headRef = currentHeadRef
+		}
+		mergeBaseOID := c.MergeBaseOID
+		if mergeBaseOID == "" {
+			mergeBaseOID = c.MergeBase
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE pull_requests
+			SET title = $2, body = $3, base_ref = $4, head_repository_id = $5, head_ref = $6,
+				resolved_base_oid = $7, resolved_head_oid = $8, merge_base_oid = $9,
+				version = version + 1, updated_at = NOW()
+			WHERE id = $1 AND version = $10`, id, input.Title, input.Body, baseRef,
+			headRepositoryID, headRef, c.BaseOID, c.HeadOID, mergeBaseOID, input.ExpectedVersion); err != nil {
+			return PullRequest{}, fmt.Errorf("edit pull request comparison: %w", err)
+		}
+
+		var previous DiffVersion
+		if currentDiffVersionID != "" {
+			if err := loadDiffVersion(ctx, tx, &currentDiffVersionID, &previous); err != nil {
+				return PullRequest{}, err
+			}
+		}
+		fingerprint := comparisonPatchFingerprint(c)
+		if previous.BaseOID != c.BaseOID || previous.HeadOID != c.HeadOID || previous.PatchFingerprint != fingerprint {
+			newVersionID := newPullRequestIdentifier()
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO pull_request_versions (id, pull_request_id, base_oid, head_oid, patch_fingerprint)
+				VALUES ($1, $2, $3, $4, $5)`, newVersionID, id, c.BaseOID, c.HeadOID, fingerprint); err != nil {
+				return PullRequest{}, fmt.Errorf("insert updated pull-request diff version: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE pull_requests SET current_diff_version_id = $2 WHERE id = $1`, id, newVersionID); err != nil {
+				return PullRequest{}, fmt.Errorf("set updated pull-request diff version: %w", err)
+			}
+			// Recording a fingerprint for a migrated snapshot with the same
+			// revisions does not change the diff its existing threads refer to.
+			if previous.PatchFingerprint != "" || previous.BaseOID != c.BaseOID || previous.HeadOID != c.HeadOID {
+				if err := updateReviewThreadFreshness(ctx, tx, id, c); err != nil {
+					return PullRequest{}, err
+				}
+			}
+		}
 	}
 	updated, err := readPullRequest(tx.QueryRowContext(ctx,
 		`SELECT `+pullRequestReadColumns+` FROM pull_requests WHERE pull_requests.id = $1`, id))
 	if err != nil {
 		return PullRequest{}, fmt.Errorf("read edited pull request: %w", err)
 	}
+	if err := loadDiffVersion(ctx, tx, &updated.DiffVersionID, &updated.CurrentDiffVersion); err != nil {
+		return PullRequest{}, err
+	}
+	updated.DiffVersion = updated.CurrentDiffVersion
 	if err := tx.Commit(); err != nil {
 		return PullRequest{}, fmt.Errorf("commit pull-request edit: %w", err)
 	}
@@ -263,6 +342,10 @@ func (s *PostgresStore) SetState(ctx context.Context, input StoreSetState) (Pull
 	if err != nil {
 		return PullRequest{}, fmt.Errorf("read state-changed pull request: %w", err)
 	}
+	if err := loadDiffVersion(ctx, tx, &updated.DiffVersionID, &updated.CurrentDiffVersion); err != nil {
+		return PullRequest{}, err
+	}
+	updated.DiffVersion = updated.CurrentDiffVersion
 	if err := recordEvent(ctx, tx, input.Event); err != nil {
 		return PullRequest{}, err
 	}
@@ -296,6 +379,10 @@ func (s *PostgresStore) SetDraft(ctx context.Context, input StoreSetDraft) (Pull
 	if err != nil {
 		return PullRequest{}, fmt.Errorf("read draft-changed pull request: %w", err)
 	}
+	if err := loadDiffVersion(ctx, tx, &updated.DiffVersionID, &updated.CurrentDiffVersion); err != nil {
+		return PullRequest{}, err
+	}
+	updated.DiffVersion = updated.CurrentDiffVersion
 	if err := recordEvent(ctx, tx, input.Event); err != nil {
 		return PullRequest{}, err
 	}
@@ -344,4 +431,121 @@ func nullableString(value string) any {
 		return nil
 	}
 	return value
+}
+
+type diffVersionQueryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func loadDiffVersion(ctx context.Context, queryer diffVersionQueryer, id *string, version *DiffVersion) error {
+	if id == nil || version == nil || *id == "" {
+		if version != nil {
+			*version = DiffVersion{}
+		}
+		return nil
+	}
+	var loaded DiffVersion
+	err := queryer.QueryRowContext(ctx, `
+		SELECT id, pull_request_id, base_oid, head_oid, patch_fingerprint, created_at
+		FROM pull_request_versions WHERE id = $1`, *id).Scan(
+		&loaded.ID, &loaded.PullRequestID, &loaded.BaseOID, &loaded.HeadOID,
+		&loaded.PatchFingerprint, &loaded.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("pull-request diff version %q is missing", *id)
+	}
+	if err != nil {
+		return fmt.Errorf("read pull-request diff version: %w", err)
+	}
+	*version = loaded
+	return nil
+}
+
+// updateReviewThreadFreshness is part of the comparison write transaction.
+// Persisting the result here means every reader sees one committed current
+// snapshot and its corresponding outdated state, including after a force push.
+// An outdated thread stays historical if the same text later reappears.
+func updateReviewThreadFreshness(ctx context.Context, tx *sql.Tx, pullRequestID string, comparison Comparison) error {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT id, file_path, side, line, anchor_fingerprint
+		FROM review_threads WHERE pull_request_id = $1 AND NOT outdated`, pullRequestID)
+	if err != nil {
+		return fmt.Errorf("read review thread anchors for diff update: %w", err)
+	}
+	type anchorRow struct {
+		id          string
+		anchor      ReviewAnchor
+		fingerprint string
+	}
+	anchors := []anchorRow{}
+	for rows.Next() {
+		var anchor anchorRow
+		if err := rows.Scan(&anchor.id, &anchor.anchor.FilePath, &anchor.anchor.Side, &anchor.anchor.Line, &anchor.fingerprint); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("read review thread anchor for diff update: %w", err)
+		}
+		anchors = append(anchors, anchor)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("read review thread anchors for diff update: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close review thread anchors for diff update: %w", err)
+	}
+	for _, anchor := range anchors {
+		if anchorMatchesComparison(anchor.anchor, anchor.fingerprint, comparison) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE review_threads SET outdated = TRUE WHERE id = $1`, anchor.id); err != nil {
+			return fmt.Errorf("update review thread freshness: %w", err)
+		}
+	}
+	return nil
+}
+
+// GetDiffVersion returns one historical snapshot by its stable identifier.
+func (s *PostgresStore) GetDiffVersion(ctx context.Context, id string) (DiffVersion, error) {
+	if s == nil || s.db == nil {
+		return DiffVersion{}, errors.New("pull-request store is not configured")
+	}
+	var version DiffVersion
+	err := s.db.QueryRowContext(ctx, `
+		SELECT id, pull_request_id, base_oid, head_oid, patch_fingerprint, created_at
+		FROM pull_request_versions WHERE id = $1`, id).Scan(
+		&version.ID, &version.PullRequestID, &version.BaseOID, &version.HeadOID,
+		&version.PatchFingerprint, &version.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DiffVersion{}, ErrNotFound
+	}
+	if err != nil {
+		return DiffVersion{}, fmt.Errorf("read pull-request diff version: %w", err)
+	}
+	return version, nil
+}
+
+// ListDiffVersions returns the immutable comparison history oldest first.
+func (s *PostgresStore) ListDiffVersions(ctx context.Context, pullRequestID string) ([]DiffVersion, error) {
+	if s == nil || s.db == nil {
+		return nil, errors.New("pull-request store is not configured")
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, pull_request_id, base_oid, head_oid, patch_fingerprint, created_at
+		FROM pull_request_versions WHERE pull_request_id = $1 ORDER BY created_at, id`, pullRequestID)
+	if err != nil {
+		return nil, fmt.Errorf("list pull-request diff versions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	versions := []DiffVersion{}
+	for rows.Next() {
+		var version DiffVersion
+		if err := rows.Scan(&version.ID, &version.PullRequestID, &version.BaseOID, &version.HeadOID,
+			&version.PatchFingerprint, &version.CreatedAt); err != nil {
+			return nil, fmt.Errorf("read pull-request diff version: %w", err)
+		}
+		versions = append(versions, version)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list pull-request diff versions: %w", err)
+	}
+	return versions, nil
 }
