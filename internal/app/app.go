@@ -185,8 +185,12 @@ func (a *App) Run(ctx context.Context) error {
 		Merge:      pullrequest.NewMergeService(repositories, pullRequestStore, runner, layout),
 	})
 	api.RegisterSettings(mux, accounts, owners, repositories)
-	actionService := actions.NewService(actions.NewPostgresStore(db.DB))
+	actionTokens := actions.NewWorkflowTokenService(actions.NewPostgresWorkflowTokenStore(db.DB))
+	actionService := actions.NewService(actions.NewPostgresStore(db.DB)).WithWorkflowTokens(actionTokens)
 	api.RegisterActions(mux, accounts, owners, repositories, actionService)
+	actionSecrets := actions.NewSecretServiceWithInstanceKey(actions.NewPostgresActionSecretStore(db.DB), a.config.SecretKey).
+		WithAuthorization(repositories, organizationService)
+	api.RegisterActionSecrets(mux, accounts, owners, repositories, actionSecrets)
 	api.RegisterTransfers(mux, accounts, owners, repositories)
 	api.RegisterOrganizations(mux, accounts, owners, organizationService, repositories)
 	activityService, err := activity.NewService(audit.NewReader(db.DB), repositories, organizationService)

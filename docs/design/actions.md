@@ -61,3 +61,26 @@ expand into leased job rows, and expressions evaluate against an allowlisted
 context with secret masking. Nothing executes until W5.6 (step execution)
 arrives; it consumes the job table and the protocol above rather than
 inventing its own.
+
+## Matrix, secrets, and the workflow token (W5.5, W5.14)
+
+Matrix expansion happens once, at run creation: exclusions apply before
+includes, standalone includes stay separate combinations, and a hard
+workflow-wide cap on generated jobs fails the run before anything is
+scheduled. Matrix values may not reference the `secrets` context, so a
+secret can never fan out into job names or payloads.
+
+Secrets and variables exist at repository, organization, and environment
+scope. Organization secrets reach a repository only when that repository
+opts in. Secret values are encrypted at rest under the instance key
+(`GITNEST_SECRET_KEY`, AES-GCM envelope) and are write-only: creation and
+rotation accept a value, and no endpoint or service method returns one.
+Writing a secret fails closed when the instance key is missing or invalid.
+
+Each run mints a workflow token scoped to its repository. The token is
+read-only by default and widens only through the workflow's `permissions`
+block; it expires when the run ends and can be revoked earlier. Runs from
+fork pull requests get a read-only token and no secrets at all, regardless
+of what the workflow asks for. Credential delivery to the runner and
+environment-approval gating of environment secrets arrive with the
+executor (W5.6/W5.15).

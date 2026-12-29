@@ -62,7 +62,7 @@
     "job": {
       "type": "object", "additionalProperties": false, "required": ["runs-on", "steps"],
       "properties": {
-        "name": {"type": "string"}, "needs": {"$ref": "#/$defs/stringList"}, "if": {"type": "string"}, "runs-on": {}, "permissions": {"type": "object"}, "concurrency": {"$ref": "#/$defs/concurrency"}, "env": {"$ref": "#/$defs/stringMap"}, "defaults": {"$ref": "#/$defs/defaults"}, "strategy": {"$ref": "#/$defs/strategy"}, "timeout-minutes": {"type": "integer", "minimum": 1}, "continue-on-error": {"type": "boolean"}, "container": {}, "services": {"type": "object"}, "outputs": {"type": "object"}, "steps": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/step"}}
+        "name": {"type": "string"}, "needs": {"$ref": "#/$defs/stringList"}, "if": {"type": "string"}, "runs-on": {}, "environment": {}, "permissions": {"type": "object"}, "concurrency": {"$ref": "#/$defs/concurrency"}, "env": {"$ref": "#/$defs/stringMap"}, "defaults": {"$ref": "#/$defs/defaults"}, "strategy": {"$ref": "#/$defs/strategy"}, "timeout-minutes": {"type": "integer", "minimum": 1}, "continue-on-error": {"type": "boolean"}, "container": {}, "services": {"type": "object"}, "outputs": {"type": "object"}, "steps": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/step"}}
       }
     },
     "step": {

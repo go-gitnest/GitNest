@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
@@ -37,6 +38,10 @@ const (
 	// MaxInputs and MaxSchedules keep dispatch and schedule validation bounded.
 	MaxInputs    = 50
 	MaxSchedules = 20
+	// MaxMatrixJobs bounds the number of materialized jobs in one workflow run.
+	// This is deliberately the same order of magnitude as GitHub's matrix cap,
+	// while also counting ordinary jobs in the workflow.
+	MaxMatrixJobs = 256
 	// MaxRepositoryDispatchBytes bounds the JSON body retained on a dispatch.
 	MaxRepositoryDispatchBytes = 64 << 10
 	// MinimumScheduleInterval is the shortest accepted schedule period.
@@ -44,21 +49,28 @@ const (
 )
 
 var (
-	ErrFileTooLarge      = errors.New("workflow file is too large")
-	ErrDuplicateKey      = errors.New("workflow contains a duplicate YAML key")
-	ErrUnknownKey        = errors.New("workflow contains an unknown key")
-	ErrUnsupportedSyntax = errors.New("workflow contains unsupported YAML syntax")
-	ErrInvalidWorkflow   = errors.New("workflow is invalid")
-	ErrWorkflowDisabled  = errors.New("workflow is disabled")
-	ErrUnknownInput      = errors.New("workflow_dispatch input is unknown")
-	ErrInvalidInput      = errors.New("workflow_dispatch input has the wrong type")
-	ErrMissingInput      = errors.New("workflow_dispatch input is required")
-	ErrPayloadTooLarge   = errors.New("repository_dispatch payload is too large")
-	ErrInvalidPayload    = errors.New("repository_dispatch payload must be a JSON object")
-	ErrInvalidSchedule   = errors.New("workflow schedule is invalid")
-	ErrUnknownNeed       = errors.New("workflow job needs an unknown job")
-	ErrJobCycle          = errors.New("workflow jobs contain a dependency cycle")
+	ErrFileTooLarge           = errors.New("workflow file is too large")
+	ErrDuplicateKey           = errors.New("workflow contains a duplicate YAML key")
+	ErrUnknownKey             = errors.New("workflow contains an unknown key")
+	ErrUnsupportedSyntax      = errors.New("workflow contains unsupported YAML syntax")
+	ErrInvalidWorkflow        = errors.New("workflow is invalid")
+	ErrWorkflowDisabled       = errors.New("workflow is disabled")
+	ErrUnknownInput           = errors.New("workflow_dispatch input is unknown")
+	ErrInvalidInput           = errors.New("workflow_dispatch input has the wrong type")
+	ErrMissingInput           = errors.New("workflow_dispatch input is required")
+	ErrPayloadTooLarge        = errors.New("repository_dispatch payload is too large")
+	ErrInvalidPayload         = errors.New("repository_dispatch payload must be a JSON object")
+	ErrInvalidSchedule        = errors.New("workflow schedule is invalid")
+	ErrUnknownNeed            = errors.New("workflow job needs an unknown job")
+	ErrJobCycle               = errors.New("workflow jobs contain a dependency cycle")
+	ErrMatrixSecret           = errors.New("workflow matrix may not use the secrets context")
+	ErrMatrixInvalid          = errors.New("workflow matrix is invalid")
+	ErrMatrixJobLimit         = errors.New("workflow generated job limit exceeded")
+	ErrMatrixJobLimitExceeded = ErrMatrixJobLimit
+	ErrMatrixSecretSource     = ErrMatrixSecret
 )
+
+var matrixSecretReference = regexp.MustCompile(`(?i)(^|[^a-z0-9_])secrets\s*(?:\.|\[)`)
 
 // Limits can be lowered by an operator or a test while retaining safe
 // defaults for ordinary repositories.
@@ -68,6 +80,7 @@ type Limits struct {
 	MaxStepsPerJob  int
 	MaxInputs       int
 	MaxSchedules    int
+	MaxMatrixJobs   int
 	MaxPayloadBytes int
 	MinimumSchedule time.Duration
 }
@@ -75,7 +88,7 @@ type Limits struct {
 func DefaultLimits() Limits {
 	return Limits{MaxFileBytes: MaxFileBytes, MaxJobs: MaxJobs, MaxStepsPerJob: MaxStepsPerJob,
 		MaxInputs: MaxInputs, MaxSchedules: MaxSchedules, MaxPayloadBytes: MaxRepositoryDispatchBytes,
-		MinimumSchedule: MinimumScheduleInterval}
+		MaxMatrixJobs: MaxMatrixJobs, MinimumSchedule: MinimumScheduleInterval}
 }
 
 // Definition is the immutable parsed form of one workflow revision.  Path and
@@ -85,7 +98,7 @@ type Definition struct {
 	RunName     string            `yaml:"run-name,omitempty" json:"run_name,omitempty"`
 	On          Triggers          `yaml:"on" json:"on"`
 	Jobs        map[string]Job    `yaml:"jobs" json:"jobs"`
-	Permissions Permissions       `yaml:"permissions,omitempty" json:"permissions,omitempty"`
+	Permissions Permissions       `yaml:"permissions,omitempty" json:"permissions,omitzero"`
 	Concurrency Concurrency       `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
 	Env         map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
 	Defaults    Defaults          `yaml:"defaults,omitempty" json:"defaults,omitempty"`
@@ -152,6 +165,7 @@ type Job struct {
 	Needs           StringList        `yaml:"needs,omitempty" json:"needs,omitempty"`
 	If              string            `yaml:"if,omitempty" json:"if,omitempty"`
 	RunsOn          any               `yaml:"runs-on,omitempty" json:"runs_on,omitempty"`
+	Environment     any               `yaml:"environment,omitempty" json:"environment,omitempty"`
 	Permissions     Permissions       `yaml:"permissions,omitempty" json:"permissions,omitempty"`
 	Concurrency     Concurrency       `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
 	Env             map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
@@ -338,6 +352,9 @@ func ParseWithLimits(data []byte, limits Limits) (Definition, error) {
 	if limits.MaxSchedules <= 0 {
 		limits.MaxSchedules = MaxSchedules
 	}
+	if limits.MaxMatrixJobs <= 0 {
+		limits.MaxMatrixJobs = MaxMatrixJobs
+	}
 	if limits.MaxPayloadBytes <= 0 {
 		limits.MaxPayloadBytes = MaxRepositoryDispatchBytes
 	}
@@ -390,6 +407,9 @@ func ParseWithLimits(data []byte, limits Limits) (Definition, error) {
 		if job.RunsOn == nil && len(job.Steps) > 0 {
 			return Definition{}, fmt.Errorf("%w: job %q has no runs-on", ErrInvalidWorkflow, id)
 		}
+		if err := ValidateMatrix(job.Strategy.Matrix); err != nil {
+			return Definition{}, fmt.Errorf("%w in job %q", err, id)
+		}
 	}
 	if err := validateJobGraph(definition.Jobs); err != nil {
 		return Definition{}, err
@@ -420,6 +440,63 @@ func ParseWithLimits(data []byte, limits Limits) (Definition, error) {
 		}
 	}
 	return definition, nil
+}
+
+func containsMatrixSecret(value any) bool {
+	switch value := value.(type) {
+	case string:
+		return matrixSecretReference.MatchString(value)
+	case map[string]any:
+		for key, item := range value {
+			if containsMatrixSecret(key) || containsMatrixSecret(item) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range value {
+			if containsMatrixSecret(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ValidateMatrix rejects secret-derived values at workflow admission. The
+// scheduler performs the full Cartesian expansion after this structural check.
+func ValidateMatrix(matrix map[string]any) error {
+	if containsMatrixSecret(matrix) {
+		return ErrMatrixSecret
+	}
+	for key, value := range matrix {
+		if key == "include" || key == "exclude" {
+			if value == nil {
+				continue
+			}
+			rv := reflect.ValueOf(value)
+			if !rv.IsValid() || (rv.Kind() != reflect.Array && rv.Kind() != reflect.Slice) {
+				return fmt.Errorf("%w: matrix %s must be an array", ErrMatrixInvalid, key)
+			}
+			for index := 0; index < rv.Len(); index++ {
+				item := rv.Index(index)
+				for item.IsValid() && (item.Kind() == reflect.Interface || item.Kind() == reflect.Pointer) {
+					if item.IsNil() {
+						break
+					}
+					item = item.Elem()
+				}
+				if item.Kind() != reflect.Map || item.Type().Key().Kind() != reflect.String {
+					return fmt.Errorf("%w: matrix %s item %d must be an object", ErrMatrixInvalid, key, index)
+				}
+			}
+			continue
+		}
+		rv := reflect.ValueOf(value)
+		if !rv.IsValid() || (rv.Kind() != reflect.Array && rv.Kind() != reflect.Slice) || rv.Len() == 0 {
+			return fmt.Errorf("%w: matrix key %q must contain a non-empty array", ErrMatrixInvalid, key)
+		}
+	}
+	return nil
 }
 
 // validateJobGraph runs during workflow parsing so an invalid dependency graph

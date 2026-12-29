@@ -80,6 +80,21 @@ jobs:
 	}
 }
 
+func TestParseRejectsSecretSourcedMatrix(t *testing.T) {
+	_, err := Parse([]byte(`on: push
+jobs:
+  test:
+    runs-on: ubuntu
+    strategy:
+      matrix:
+        os: ["${{ secrets.OS }}"]
+    steps: [{run: test}]
+`))
+	if !errors.Is(err, ErrMatrixSecret) {
+		t.Fatalf("secret matrix error = %v", err)
+	}
+}
+
 func TestParseRejectsUnknownNeedsAndCycles(t *testing.T) {
 	for _, body := range []string{
 		"on: push\njobs:\n  build:\n    needs: missing\n    runs-on: ubuntu\n    steps: [{run: test}]\n",

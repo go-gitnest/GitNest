@@ -450,8 +450,8 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [x] Status functions `success()`, `failure()`, `cancelled()`, `always()` — P5
 - [x] Bounded `hashFiles` limited to the checked-out workspace — P5
 - [x] Secret masking including base64, multi-line, and JSON-escaped forms — P5
-- [ ] Matrix with `include` and `exclude` and a hard expansion cap — P5
-- [ ] Matrix values validated to contain no secret material — P5
+- [x] Matrix with `include` and `exclude` and a hard expansion cap — P5
+- [x] Matrix values validated to contain no secret material — P5
 - [ ] `run` steps with explicit working directory and environment precedence — P5
 - [ ] Shells: bash, sh, pwsh, and python with parse-time rejection of others — P5
 - [ ] Per-step and per-job timeouts with process-tree termination — P5
@@ -497,11 +497,11 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] Self-hosted runners with labels and label matching — P5
 - [ ] Single-use, expiring, scoped runner registration tokens — P5
 - [ ] Lease expiry that returns a crashed runner's job without losing logs — P5
-- [ ] Repository, organization, and environment secrets encrypted at rest — P5
-- [ ] Repository, organization, and environment variables — P5
-- [ ] Write-only secret rotation with no read-back endpoint — P5
-- [ ] Workflow token minted per run, read-only by default, widened only by `permissions` — P5
-- [ ] Fork pull requests receive no secrets and a read-only token — P5
+- [x] Repository, organization, and environment secrets encrypted at rest — P5
+- [x] Repository, organization, and environment variables — P5
+- [x] Write-only secret rotation with no read-back endpoint — P5
+- [x] Workflow token minted per run, read-only by default, widened only by `permissions` — P5
+- [x] Fork pull requests receive no secrets and a read-only token — P5
 - [ ] OIDC token issuance with a claim set bound to repository, ref, workflow, and run — P5
 - [ ] Published JWKS and a configurable audience — P5
 - [ ] Per-user and per-repository quotas for concurrent jobs, minutes, artifact bytes, and cache bytes — P5

@@ -35,6 +35,9 @@ var (
 	ErrNoMatchingWorkflow = errors.New("no workflow matches the event")
 	ErrWorkflowNotFound   = errors.New("workflow not found")
 	ErrInvalidEvent       = errors.New("invalid actions event")
+	ErrMatrixJobLimit     = scheduler.ErrMatrixJobLimit
+	ErrMatrixSecret       = scheduler.ErrMatrixSecret
+	ErrSecretInMatrix     = scheduler.ErrMatrixSecret
 )
 
 const WorkflowDispatchBodyLimit = workflow.MaxRepositoryDispatchBytes
@@ -66,6 +69,11 @@ type RunRequest struct {
 	ForkNoSecrets  bool
 	Status         string
 	RunID          string
+	PlanningError  string
+	// MatrixJobLimit is carried only during admission. It is intentionally not
+	// persisted because the workflow/run rows already retain the immutable
+	// definition and a later retry uses the current instance policy.
+	MatrixJobLimit int `json:"-"`
 	CreatedAt      time.Time
 }
 
@@ -94,9 +102,10 @@ type Store interface {
 }
 
 type Service struct {
-	store  Store
-	now    func() time.Time
-	limits workflow.Limits
+	store          Store
+	now            func() time.Time
+	limits         workflow.Limits
+	workflowTokens *WorkflowTokenService
 }
 
 func NewService(store Store) *Service {
@@ -106,6 +115,18 @@ func NewService(store Store) *Service {
 func NewDatabaseService(db *sql.DB) *Service { return NewService(NewPostgresStore(db)) }
 
 func (s *Service) WithLimits(limits workflow.Limits) *Service { s.limits = limits; return s }
+
+func (s *Service) WithWorkflowTokens(tokens *WorkflowTokenService) *Service {
+	s.workflowTokens = tokens
+	return s
+}
+
+func (s *Service) MintWorkflowToken(ctx context.Context, runID, repositoryID string, definition workflow.Definition, forkNoSecrets bool, runEnd time.Time) (WorkflowToken, error) {
+	if s == nil || s.workflowTokens == nil {
+		return WorkflowToken{}, errors.New("workflow token service is not configured")
+	}
+	return s.workflowTokens.MintForRun(ctx, runID, repositoryID, definition, forkNoSecrets, runEnd)
+}
 
 func (s *Service) SaveWorkflow(ctx context.Context, repositoryID string, definition workflow.Definition) (Workflow, error) {
 	if s == nil || s.store == nil {
@@ -192,9 +213,13 @@ func (s *Service) Ingest(ctx context.Context, repositoryID string, definitions [
 			payload = []byte("{}")
 		}
 		request := RunRequest{ID: uuid.NewString(), WorkflowID: stored.ID, RepositoryID: repositoryID, EventName: event.Name, IdempotencyKey: key, ActorID: event.ActorID, Ref: event.Ref, HeadSHA: event.After, DefinitionSHA: stored.CommitSHA, WorkflowPath: stored.Path, Payload: payload, ForkNoSecrets: event.IsFork || isFork(event, repositoryID), Status: "queued", CreatedAt: s.now()}
+		request.MatrixJobLimit = s.limits.MaxMatrixJobs
 		request, _, err = s.store.EnqueueRunRequest(ctx, request)
 		if err != nil {
-			return nil, err
+			if request.ID != "" {
+				requests = append(requests, request)
+			}
+			return requests, err
 		}
 		requests = append(requests, request)
 	}
@@ -393,16 +418,18 @@ func (m *MemoryStore) EnqueueRunRequest(_ context.Context, request RunRequest) (
 	run := Run{ID: uuid.NewString(), RunRequestID: request.ID, WorkflowID: request.WorkflowID, RepositoryID: request.RepositoryID, EventName: request.EventName, HeadSHA: request.HeadSHA, DefinitionSHA: request.DefinitionSHA, WorkflowPath: request.WorkflowPath, ForkNoSecrets: request.ForkNoSecrets, Status: "queued", CreatedAt: request.CreatedAt}
 	m.runs[run.ID] = run
 	if row, ok := m.workflowByIDLocked(request.WorkflowID); ok {
-		jobs, err := scheduler.Expand(run.ID, row.Definition)
+		jobs, err := scheduler.ExpandWithLimit(run.ID, row.Definition, request.MatrixJobLimit)
 		if err != nil {
-			delete(m.runs, run.ID)
-			delete(m.requests, request.ID)
-			delete(m.byKey, key)
-			return RunRequest{}, false, err
+			run.Status = "failed"
+			m.runs[run.ID] = run
+			request.Status, request.RunID, request.PlanningError = "failed", run.ID, err.Error()
+			m.requests[request.ID] = request
+			return request, true, err
 		}
 		m.jobs[run.ID] = jobs
 	}
-	request.RunID = run.ID
+	request.RunID, request.Status = run.ID, "created"
+	m.requests[request.ID] = request
 	return request, true, nil
 }
 
@@ -576,11 +603,21 @@ func (s *PostgresStore) createRun(ctx context.Context, request RunRequest, inser
 		return RunRequest{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := tx.QueryRowContext(ctx, `
+	err = tx.QueryRowContext(ctx, `
 		INSERT INTO workflow_runs (id, run_request_id, workflow_id, repository_id, event_name, head_sha, definition_sha, workflow_path, fork_no_secrets, status, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'queued', COALESCE($10, now()))
-		ON CONFLICT (run_request_id) DO UPDATE SET run_request_id = EXCLUDED.run_request_id
-		RETURNING id::text`, uuid.NewString(), request.ID, request.WorkflowID, request.RepositoryID, request.EventName, request.HeadSHA, request.DefinitionSHA, request.WorkflowPath, request.ForkNoSecrets, request.CreatedAt).Scan(&request.RunID); err != nil {
+		ON CONFLICT (run_request_id) DO NOTHING
+		RETURNING id::text`, uuid.NewString(), request.ID, request.WorkflowID, request.RepositoryID, request.EventName, request.HeadSHA, request.DefinitionSHA, request.WorkflowPath, request.ForkNoSecrets, request.CreatedAt).Scan(&request.RunID)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = tx.QueryRowContext(ctx, `SELECT r.id::text, q.status, r.planning_error
+			FROM workflow_runs r JOIN workflow_run_requests q ON q.id = r.run_request_id
+			WHERE r.run_request_id = $1`, request.ID).Scan(&request.RunID, &request.Status, &request.PlanningError)
+		if err != nil {
+			return RunRequest{}, false, err
+		}
+		return request, inserted, tx.Commit()
+	}
+	if err != nil {
 		return RunRequest{}, false, err
 	}
 	var definitionJSON []byte
@@ -591,11 +628,32 @@ func (s *PostgresStore) createRun(ctx context.Context, request RunRequest, inser
 	if err := json.Unmarshal(definitionJSON, &definition); err != nil {
 		return RunRequest{}, false, fmt.Errorf("decode workflow definition for run expansion: %w", err)
 	}
-	jobs, err := scheduler.Expand(request.RunID, definition)
+	jobs, err := scheduler.ExpandWithLimit(request.RunID, definition, request.MatrixJobLimit)
 	if err != nil {
-		return RunRequest{}, false, err
+		request.Status, request.PlanningError = "failed", err.Error()
+		if _, updateErr := tx.ExecContext(ctx, `UPDATE workflow_runs SET status = 'failed', planning_error = $2, completed_at = NOW() WHERE id = $1`, request.RunID, request.PlanningError); updateErr != nil {
+			return RunRequest{}, false, updateErr
+		}
+		if _, updateErr := tx.ExecContext(ctx, `UPDATE workflow_run_requests SET status = 'failed' WHERE id = $1`, request.ID); updateErr != nil {
+			return RunRequest{}, false, updateErr
+		}
+		if commitErr := tx.Commit(); commitErr != nil {
+			return RunRequest{}, false, commitErr
+		}
+		return request, inserted, err
 	}
 	if err := scheduler.NewPostgresStore(s.db).InsertJobsTx(ctx, tx, jobs); err != nil {
+		// A storage failure rolls back the run and job rows. A retry can
+		// materialize the durable request again.
+		return RunRequest{}, false, err
+	}
+	if len(jobs) == 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE workflow_runs SET status = 'skipped', completed_at = NOW() WHERE id = $1`, request.RunID); err != nil {
+			return RunRequest{}, false, err
+		}
+	}
+	request.Status = "created"
+	if _, err := tx.ExecContext(ctx, `UPDATE workflow_run_requests SET status = $2 WHERE id = $1`, request.ID, request.Status); err != nil {
 		return RunRequest{}, false, err
 	}
 	if err := tx.Commit(); err != nil {

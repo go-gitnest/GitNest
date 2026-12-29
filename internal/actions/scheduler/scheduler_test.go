@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -33,6 +34,83 @@ func TestBuildGraphRejectsUnknownNeedsAndCycles(t *testing.T) {
 	}
 	if _, err := BuildGraph(map[string]workflow.Job{"a": graphJob("b"), "b": graphJob("a")}); !errors.Is(err, ErrJobCycle) {
 		t.Fatalf("cycle error = %v", err)
+	}
+}
+
+func TestMatrixIncludeExcludeExpansionUsesGitHubSemantics(t *testing.T) {
+	got, err := ExpandMatrix(map[string]any{
+		"os":   []any{"ubuntu", "windows"},
+		"node": []any{"18", "20"},
+		"include": []any{
+			map[string]any{"color": "green"},
+			map[string]any{"color": "pink", "node": "18"},
+			map[string]any{"os": "macos", "node": "20", "extra": true},
+		},
+		"exclude": []any{map[string]any{"os": "windows", "node": "20"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("matrix combinations = %d, want 4: %#v", len(got), got)
+	}
+	if got[0]["color"] != "pink" || got[0]["node"] != "18" {
+		t.Fatalf("include did not overwrite matching combinations: %#v", got[0])
+	}
+	for _, item := range got {
+		if item["os"] == "windows" && item["node"] == "20" {
+			t.Fatalf("excluded combination survived: %#v", item)
+		}
+	}
+}
+
+func TestMatrixExpansionCapRejectsBeforeMaterialization(t *testing.T) {
+	definition := workflow.Definition{Jobs: map[string]workflow.Job{
+		"build": {Strategy: workflow.Strategy{Matrix: map[string]any{"os": []any{"a", "b", "c"}}}},
+	}}
+	if jobs, err := ExpandWithLimit("run-1", definition, 2); !errors.Is(err, ErrMatrixJobLimit) || jobs != nil {
+		t.Fatalf("over-cap expansion = jobs=%#v err=%v", jobs, err)
+	}
+	jobs, err := ExpandWithLimit("run-1", definition, 3)
+	if err != nil || len(jobs) != 3 {
+		t.Fatalf("under-cap expansion = jobs=%d err=%v", len(jobs), err)
+	}
+}
+
+func TestMatrixIncludeCanRestoreExclusionsAndLeavesStandaloneRowsAlone(t *testing.T) {
+	got, err := ExpandMatrix(map[string]any{
+		"os":      []string{"linux", "windows"},
+		"version": []int{1, 2},
+		"exclude": []map[string]any{{"os": "windows"}},
+		"include": []map[string]any{
+			{"os": "windows", "version": 2},
+			{"os": "macos"},
+			{"os": "macos", "version": 2},
+			{"color": "green"},
+			{"version": 1, "color": "pink"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []map[string]any{
+		{"os": "linux", "version": 1, "color": "pink"},
+		{"os": "linux", "version": 2, "color": "green"},
+		{"os": "windows", "version": 2},
+		{"os": "macos"},
+		{"os": "macos", "version": 2},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("matrix = %#v, want %#v", got, want)
+	}
+}
+
+func TestMatrixSecretSourceRejected(t *testing.T) {
+	definition := workflow.Definition{Jobs: map[string]workflow.Job{
+		"build": {Strategy: workflow.Strategy{Matrix: map[string]any{"os": []any{"${{ secrets.OS }}"}}}},
+	}}
+	if _, err := Expand("run-1", definition); !errors.Is(err, ErrMatrixSecret) {
+		t.Fatalf("secret matrix error = %v", err)
 	}
 }
 
