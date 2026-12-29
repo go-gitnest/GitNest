@@ -52,6 +52,11 @@ type MergeAttempt struct {
 	ActorID            string               `json:"actor_id"`
 	ActorKind          audit.ActorKind      `json:"actor_kind"`
 	Request            audit.RequestContext `json:"request"`
+	// ScheduledMerge is set when a merge-automation worker journaled this
+	// attempt. Publication re-checks that the intent or queue entry is still
+	// the same one, so disabling auto-merge (or replacing the intent) before
+	// the ref update cancels the merge instead of racing it.
+	ScheduledMerge *scheduledMergeKey `json:"scheduled_merge,omitempty"`
 }
 
 // MergeStore journals the candidate before publication. CompleteMerge holds
@@ -105,6 +110,12 @@ type MergeInput struct {
 }
 
 func (s *MergeService) Merge(ctx context.Context, input MergeInput) (PullRequest, error) {
+	return s.merge(ctx, input, nil)
+}
+
+// merge is Merge plus the automation guard: a non-nil key is journaled with
+// the attempt and re-validated inside the publication transaction.
+func (s *MergeService) merge(ctx context.Context, input MergeInput, scheduled *scheduledMergeKey) (PullRequest, error) {
 	base, err := requireMergeWrite(ctx, s.access, input.Actor, input.RepositoryID)
 	if err != nil {
 		return PullRequest{}, err
@@ -164,7 +175,7 @@ func (s *MergeService) Merge(ctx context.Context, input MergeInput) (PullRequest
 	actorID, kind, _, _ := audit.Actor(input.Actor.UserID, input.Actor.IsInstanceAdmin, input.Request)
 	attempt := MergeAttempt{
 		ID: newPullRequestIdentifier(), Method: method, MergedAt: mergedAt,
-		ActorID: actorID, ActorKind: kind, Request: input.Request,
+		ActorID: actorID, ActorKind: kind, Request: input.Request, ScheduledMerge: scheduled,
 	}
 	// A merge or squash message uses the PR title and repository-local PR
 	// number. Squash omits the source commit subjects. Rebase keeps each
@@ -243,7 +254,9 @@ func (s *MergeService) Merge(ctx context.Context, input MergeInput) (PullRequest
 			return true, nil
 		})
 	if err != nil {
-		if errors.Is(err, ErrAlreadyMerged) || errors.Is(err, ErrConflict) {
+		if errors.Is(err, ErrAlreadyMerged) || errors.Is(err, ErrConflict) ||
+			errors.Is(err, errScheduledMergeChanged) {
+			// The journal was cleared with the refusal; nothing is pending.
 			return PullRequest{}, err
 		}
 		return PullRequest{}, fmt.Errorf("%w: %w", ErrMergePending, err)
