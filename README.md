@@ -2,7 +2,7 @@
 
 GitNest is an open-source, self-hosted Git forge built for feature parity with GitHub. The target is one installable instance that covers repositories, issues, pull requests, review, CI, packages, releases, search, administration, and hosted development workspaces.
 
-> **Status: phases 0–2 complete** (phase 2 apart from assignees, which wait on a maintainer decision), preparing the v0.1.0 release; pull requests are phase 3. These commands work today:
+> **Status: phases 0–2 complete** (phase 2 apart from assignees, which wait on a maintainer decision) and **phase 3 (pull requests) in progress through W3.13**: branch comparison, bounded diffs with unified/split rendering, the pull-request lifecycle, reviews and review threads, suggested changes, required reviewers, stale-review dismissal, and merge-commit, squash, and rebase merge methods are implemented as services; the API and web exposure that wires them into the product surface is W3.19, still to come. The v0.1.0 release (phases 0–2) is prepared but not yet tagged. These commands work today:
 >
 > | Command | State |
 > | --- | --- |
@@ -181,7 +181,13 @@ These are the startup settings, read once when the process starts. All of them a
 | `GITNEST_REPO_ROOT` | `<GITNEST_DATA_DIR>/repositories` | Bare repository storage |
 | `GITNEST_TMP_ROOT` | `<GITNEST_DATA_DIR>/tmp` | Scratch space for Git operations, cleaned at startup. It must not contain the repository root, or live inside it |
 | `GITNEST_LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, or `error` |
-| `GITNEST_SSH_LISTEN` | `:2222` | Git-over-SSH listen address, unused until the SSH transport lands |
+| `GITNEST_SSH_LISTEN` | `:2222` | Git-over-SSH listen address for the separate `gitnest ssh` process |
+| `GITNEST_SSH_HOST_KEY_PATH` | _(unset)_ | Persistent unencrypted SSH host private key file (mode `0600`) for `gitnest ssh` |
+| `GITNEST_SECRET_KEY` | _(unset)_ | Random instance secret; required before exposing an instance, and used to sign unsubscribe links |
+| `GITNEST_SMTP_HOST` | _(unset)_ | SMTP server for notification email; unset keeps the mail worker disabled |
+| `GITNEST_SMTP_PORT` | `587` | SMTP port |
+| `GITNEST_SMTP_FROM` | _(unset)_ | Sender address; required when `GITNEST_SMTP_HOST` is set |
+| `GITNEST_SMTP_USERNAME` / `GITNEST_SMTP_PASSWORD` | _(unset)_ | SMTP credentials; the password belongs only in the protected environment file |
 | `GITNEST_READ_HEADER_TIMEOUT` | `5s` | HTTP read-header timeout, a duration such as `5s` or `1m` |
 | `GITNEST_SHUTDOWN_TIMEOUT` | `10s` | Graceful shutdown deadline, a duration |
 | `GITNEST_DB_MAX_OPEN_CONNS` | `20` | Maximum open connections per process. The worker run mode uses `5` so it cannot crowd out request handling |
@@ -193,6 +199,34 @@ These are the startup settings, read once when the process starts. All of them a
 A variable that is set but empty is an error rather than a silent fallback to the default, and every problem is reported at once with the name of the variable to fix. Startup refuses to run until the configuration is valid.
 
 The database URL contains credentials. Keep it in the environment or a secret manager, not in source control or logs.
+
+## Git over SSH
+
+SSH transport runs as its own process beside the web server:
+
+```sh
+ssh-keygen -t ed25519 -f /etc/gitnest/ssh_host_ed25519_key -N ''
+chmod 600 /etc/gitnest/ssh_host_ed25519_key
+GITNEST_SSH_HOST_KEY_PATH=/etc/gitnest/ssh_host_ed25519_key gitnest ssh
+```
+
+It listens on `GITNEST_SSH_LISTEN` (`:2222` by default). Users register their public keys under
+`/settings/ssh`; clients then use `git@<host>:<owner>/<repo>.git` with the port set in their SSH
+config. The host key must persist across restarts, or every client sees a changed-host warning.
+
+## Notifications and email
+
+Mentions, comments, and reviews land in a notification inbox grouped by thread, with per-thread
+subscriptions and mute. Email delivery runs through a durable outbox drained by the worker process:
+
+```sh
+gitnest worker
+```
+
+Set `GITNEST_SMTP_HOST` and `GITNEST_SMTP_FROM` (plus credentials if your server needs them) to
+enable sending; leaving the host unset keeps the worker from mailing. Delivery retries with
+backoff, digests are supported, and unsubscribe links are signed with `GITNEST_SECRET_KEY`, so set
+that to a random value before enabling email. Links in mail are built from `GITNEST_PUBLIC_URL`.
 
 ## Deployment
 
