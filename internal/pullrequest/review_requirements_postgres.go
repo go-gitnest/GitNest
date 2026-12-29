@@ -62,7 +62,11 @@ func (s *PostgresStore) SetReviewRequirement(ctx context.Context, input StoreSet
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// The upsert locks the policy row so two replacements cannot mix their lists.
+	// The repository lock also serializes publication with a first policy
+	// write, when there is no policy row to lock.
+	if err := lockReviewPolicy(ctx, tx, input.RepositoryID); err != nil {
+		return ReviewRequirement{}, err
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO review_requirements (repository_id, minimum_approvals, author_counts, dismiss_stale_approvals)
 		VALUES ($1, $2, $3, $4)
@@ -124,11 +128,7 @@ func (s *PostgresStore) LoadReviewRequirementSnapshot(ctx context.Context, repos
 	if err != nil {
 		return ReviewRequirementSnapshot{}, fmt.Errorf("read pull request for review requirement evaluation: %w", err)
 	}
-	snapshot.Requirement, err = readReviewRequirement(ctx, tx, repositoryID)
-	if err != nil {
-		return ReviewRequirementSnapshot{}, err
-	}
-	snapshot.Reviews, err = listReviews(ctx, tx, pullRequestID)
+	snapshot, err = loadReviewSnapshot(ctx, tx, repositoryID, pullRequestID, snapshot)
 	if err != nil {
 		return ReviewRequirementSnapshot{}, err
 	}
@@ -136,4 +136,26 @@ func (s *PostgresStore) LoadReviewRequirementSnapshot(ctx context.Context, repos
 		return ReviewRequirementSnapshot{}, fmt.Errorf("finish review requirement evaluation: %w", err)
 	}
 	return snapshot, nil
+}
+
+func loadReviewSnapshot(ctx context.Context, tx *sql.Tx, repositoryID, pullRequestID string, snapshot ReviewRequirementSnapshot) (ReviewRequirementSnapshot, error) {
+	var err error
+	snapshot.Requirement, err = readReviewRequirement(ctx, tx, repositoryID)
+	if err != nil {
+		return ReviewRequirementSnapshot{}, err
+	}
+	snapshot.Reviews, err = listReviews(ctx, tx, pullRequestID)
+	return snapshot, err
+}
+
+func lockReviewPolicy(ctx context.Context, tx *sql.Tx, repositoryID string) error {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM repositories WHERE id = $1 FOR NO KEY UPDATE`, repositoryID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock repository for review policy: %w", err)
+	}
+	return nil
 }

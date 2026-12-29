@@ -260,7 +260,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 
 ### Merge (P3)
 
-- [ ] Merge commit method — P3
+- [x] Merge commit method — P3
 - [ ] Squash merge method — P3
 - [ ] Rebase merge method — P3
 - [ ] Allowed merge-method configuration per repository — P3

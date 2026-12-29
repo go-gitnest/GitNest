@@ -1,0 +1,441 @@
+package pullrequest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	platformgit "github.com/go-gitnest/GitNest/internal/platform/git"
+	"github.com/go-gitnest/GitNest/internal/platform/storage"
+	"github.com/go-gitnest/GitNest/internal/repository"
+)
+
+const (
+	mergeTestRepoID = "01920000-0000-7000-8000-000000000091"
+	mergeTestForkID = "01920000-0000-7000-8000-000000000092"
+)
+
+func TestMergeCommit(t *testing.T) {
+	for _, fork := range []bool{false, true} {
+		name := "same repository"
+		if fork {
+			name = "fork"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newMergeFixture(t, fork, false)
+			pr, err := f.service.Merge(context.Background(), f.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fork {
+				if head := revParseRef(t, f.git.binary, f.git.headPath, "feature"); head != f.git.head {
+					t.Fatalf("fork head = %s, want %s", head, f.git.head)
+				}
+				if err := os.Rename(f.git.headPath, f.git.headPath+".offline"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.git.assertMerged(t, pr, f.input)
+			if f.store.pr.Version != 2 || f.store.pr.mergePending {
+				t.Fatalf("stored pull request = %+v", f.store.pr)
+			}
+			if _, err := f.service.Merge(context.Background(), f.input); !errors.Is(err, ErrAlreadyMerged) {
+				t.Fatalf("merge twice = %v, want %v", err, ErrAlreadyMerged)
+			}
+			if f.runner.updates != 1 {
+				t.Fatalf("ref update calls = %d, want 1", f.runner.updates)
+			}
+			f.git.assertTarget(t, pr.MergeCommitOID)
+		})
+	}
+}
+
+func TestMergeRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*mergeFixture)
+		want  error
+	}{
+		{"closed", func(f *mergeFixture) { f.store.pr.State = StateClosed }, ErrClosedNotMergeable},
+		{"draft", func(f *mergeFixture) { f.store.pr.Draft = true }, ErrDraftNotMergeable},
+		{"read only", func(f *mergeFixture) { f.access.levels[mergeTestRepoID] = repository.LevelRead }, ErrForbidden},
+		{"private repository", func(f *mergeFixture) { delete(f.access.levels, mergeTestRepoID) }, ErrNotFound},
+		{"squash", func(f *mergeFixture) { f.input.Method = "squash" }, ErrUnsupportedMergeMethod},
+		{"rebase", func(f *mergeFixture) { f.input.Method = "rebase" }, ErrUnsupportedMergeMethod},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMergeFixture(t, false, false)
+			tc.setup(&f)
+			_, err := f.service.Merge(context.Background(), f.input)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("merge = %v, want %v", err, tc.want)
+			}
+			if (tc.want == ErrForbidden || tc.want == ErrNotFound) && f.store.reads != 0 {
+				t.Fatal("merge read the pull request before checking write access")
+			}
+			f.assertUnpublished(t, f.git.base)
+		})
+	}
+}
+
+func TestMergeRejectsInaccessibleFork(t *testing.T) {
+	f := newMergeFixture(t, true, false)
+	delete(f.access.levels, mergeTestForkID)
+	if _, err := f.service.Merge(context.Background(), f.input); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("merge = %v, want %v", err, ErrNotFound)
+	}
+	f.assertUnpublished(t, f.git.base)
+}
+
+func TestMergeRefMovedAfterVerification(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		fork, head bool
+		deleted    bool
+	}{
+		{name: "base pushed"},
+		{name: "base deleted", deleted: true},
+		{name: "head pushed", head: true},
+		{name: "fork head pushed", fork: true, head: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMergeFixture(t, tc.fork, false)
+			target := f.git.base
+			want := ErrBaseRefMoved
+			f.runner.beforeUpdate = func() {
+				if tc.head {
+					commitFixture(t, f.git.binary, f.git.headPath, "feature", "head pushed\n", f.git.head)
+					return
+				}
+				if tc.deleted {
+					f.git.git(t, f.git.basePath, "", "update-ref", "-d", "refs/heads/main", f.git.base)
+					return
+				}
+				target = commitFixture(t, f.git.binary, f.git.basePath, "main", "base pushed\n", f.git.base)
+			}
+			if tc.head {
+				want = ErrHeadRefMoved
+			}
+			if _, err := f.service.Merge(context.Background(), f.input); !errors.Is(err, want) {
+				t.Fatalf("merge = %v, want %v", err, want)
+			}
+			if tc.deleted {
+				if target := f.git.git(t, f.git.basePath, "", "for-each-ref", "refs/heads/main"); target != "" {
+					t.Fatalf("deleted base reappeared as %s", target)
+				}
+			} else {
+				f.git.assertTarget(t, target)
+			}
+			if f.store.pr.State != StateOpen || f.store.pr.mergePending {
+				t.Fatalf("stored pull request after refusal = %+v", f.store.pr)
+			}
+		})
+	}
+}
+
+func TestMergeConflictLeavesTargetUntouched(t *testing.T) {
+	f := newMergeFixture(t, false, true)
+	if _, err := f.service.Merge(context.Background(), f.input); !errors.Is(err, ErrMergeConflict) {
+		t.Fatalf("merge = %v, want %v", err, ErrMergeConflict)
+	}
+	f.assertUnpublished(t, f.git.base)
+}
+
+func TestMergeReviewRequirement(t *testing.T) {
+	for _, beforePublication := range []bool{false, true} {
+		name := "before computing merge"
+		if beforePublication {
+			name = "policy changes during merge"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newMergeFixture(t, false, false)
+			policy := ReviewRequirement{MinimumApprovals: 1, RequiredReviewers: []RequiredReviewer{
+				{UserID: "reviewer", Username: "requested-reviewer"},
+			}}
+			if beforePublication {
+				f.runner.afterCreate = func() { f.store.requirement = policy }
+			} else {
+				f.store.requirement = policy
+			}
+			_, err := f.service.Merge(context.Background(), f.input)
+			var refusal *UnsatisfiedReviewRequirementError
+			if !errors.Is(err, ErrReviewRequirementUnmet) || !errors.As(err, &refusal) ||
+				refusal.Evaluation.MissingApprovals != 1 || refusal.Evaluation.HeadOID != f.git.head ||
+				len(refusal.Evaluation.MissingReviewers) != 1 || refusal.Evaluation.MissingReviewers[0] != policy.RequiredReviewers[0] {
+				t.Fatalf("merge = %v, evaluation = %+v", err, refusal)
+			}
+			f.assertUnpublished(t, f.git.base)
+		})
+	}
+}
+
+func TestMergeRechecksWriteAccess(t *testing.T) {
+	f := newMergeFixture(t, false, false)
+	f.store.afterPrepare = func() { f.access.levels[mergeTestRepoID] = repository.LevelRead }
+	if _, err := f.service.Merge(context.Background(), f.input); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("merge = %v, want %v", err, ErrForbidden)
+	}
+	f.assertUnpublished(t, f.git.base)
+}
+
+func TestReconcileMergeAfterRefUpdate(t *testing.T) {
+	f := newMergeFixture(t, false, false)
+	ctx := context.Background()
+	f.store.failAfterPublish = true
+	if _, err := f.service.Merge(ctx, f.input); !errors.Is(err, ErrMergePending) {
+		t.Fatalf("interrupted merge = %v, want %v", err, ErrMergePending)
+	}
+	pending := f.store.attempt
+	if f.store.pr.State != StateOpen || !f.store.pr.mergePending || pending.CommitOID == "" {
+		t.Fatalf("interrupted state = %+v, attempt = %+v", f.store.pr, pending)
+	}
+	f.git.assertTarget(t, pending.CommitOID)
+	if _, err := f.service.Merge(ctx, f.input); !errors.Is(err, ErrMergePending) {
+		t.Fatalf("retry before reconcile = %v, want %v", err, ErrMergePending)
+	}
+
+	// A subsequent commit keeps the published merge reachable. Recovery
+	// should record the original merge, even after the branch advances.
+	pushed := commitFixture(t, f.git.binary, f.git.basePath, "main", "subsequent commit\n", pending.CommitOID)
+	service := NewMergeService(f.access, f.store, f.runner, f.git.layout)
+	recovery := GetInput{Actor: repository.User("recovery-user", false), RepositoryID: f.input.RepositoryID, Number: f.input.Number}
+	for range 2 {
+		pr, err := service.ReconcileMerge(ctx, recovery)
+		if err != nil || pr.State != StateMerged || pr.MergeCommitOID != pending.CommitOID ||
+			pr.MergedAt == nil || !pr.MergedAt.Equal(pending.MergedAt) || pr.MergedBy != f.input.Actor.UserID || pr.Version != 2 {
+			t.Fatalf("reconciled pull request = %+v, %v", pr, err)
+		}
+	}
+	f.git.assertTarget(t, pushed)
+	if f.runner.updates != 1 || f.git.git(t, f.git.basePath, "", "rev-list", "--count", "--merges", "refs/heads/main") != "1" {
+		t.Fatal("reconciliation published a second merge")
+	}
+}
+
+type mergeFixture struct {
+	git     mergeGitFixture
+	service *MergeService
+	runner  *mergeTestRunner
+	access  *lifecycleAccessFake
+	store   *mergeTestStore
+	input   MergeInput
+}
+
+func newMergeFixture(t *testing.T, fork, conflict bool) mergeFixture {
+	t.Helper()
+	headID := mergeTestRepoID
+	if fork {
+		headID = mergeTestForkID
+	}
+	git := newMergeGitFixture(t, mergeTestRepoID, headID, conflict)
+	input := mergeTestInput(repository.User(testUserID, false), mergeTestRepoID, 1)
+	access := &lifecycleAccessFake{levels: map[string]repository.Level{mergeTestRepoID: repository.LevelWrite, mergeTestForkID: repository.LevelRead}}
+	store := &mergeTestStore{pr: PullRequest{
+		ID: "pr", Number: input.Number, RepositoryID: input.RepositoryID, HeadRepositoryID: headID,
+		AuthorID: "author", Title: "Join the branches", BaseRef: "main", HeadRef: "feature",
+		ResolvedBaseOID: git.base, ResolvedHeadOID: git.head, MergeBaseOID: git.common, State: StateOpen, Version: 1,
+	}}
+	runner := &mergeTestRunner{Runner: git.runner}
+	return mergeFixture{git: git, service: NewMergeService(access, store, runner, git.layout), runner: runner, access: access, store: store, input: input}
+}
+
+func (f mergeFixture) assertUnpublished(t *testing.T, base string) {
+	t.Helper()
+	f.git.assertTarget(t, base)
+	if f.runner.updates != 0 || f.store.pr.mergePending || f.store.pr.MergeCommitOID != "" {
+		t.Fatalf("ref update calls = %d, stored pull request = %+v", f.runner.updates, f.store.pr)
+	}
+}
+
+func mergeTestInput(actor repository.Principal, repositoryID string, number int64) MergeInput {
+	return MergeInput{
+		Actor: actor, RepositoryID: repositoryID, Number: number, Method: MergeMethodCommit,
+		Author:    platformgit.CommitIdentity{Name: "Recorded Author", Email: "author@example.com"},
+		Committer: platformgit.CommitIdentity{Name: "Recorded Committer", Email: "committer@example.com"},
+	}
+}
+
+type mergeGitFixture struct {
+	binary, basePath, headPath   string
+	common, base, head, headFile string
+	layout                       *storage.Layout
+	runner                       *platformgit.Runner
+}
+
+func newMergeGitFixture(t *testing.T, baseID, headID string, conflict bool) mergeGitFixture {
+	t.Helper()
+	root := t.TempDir()
+	layout, err := storage.NewLayout(filepath.Join(root, "repositories"), filepath.Join(root, "tmp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	basePath, err := layout.EnsureRepository(baseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary := testGitBinary(t)
+	initBareRepository(t, binary, basePath)
+	common := commitFixture(t, binary, basePath, "main", "common\n", "")
+	base := commitFixture(t, binary, basePath, "main", "base work\n", common)
+	headPath := basePath
+	if headID != baseID {
+		if err := layout.CopyRepository(context.Background(), baseID, headID); err != nil {
+			t.Fatal(err)
+		}
+		headPath, err = layout.RepositoryPath(headID)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner, err := platformgit.NewRunner(binary, layout, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := mergeGitFixture{binary: binary, layout: layout, runner: runner, basePath: basePath, headPath: headPath, base: base, common: common}
+	if conflict {
+		f.head = commitFixture(t, binary, headPath, "feature", "conflicting work\n", common)
+	} else {
+		blob := f.git(t, headPath, "head work\n", "hash-object", "-w", "--stdin")
+		f.headFile = "100644 blob " + blob + "\thead.txt"
+		baseFile := f.git(t, headPath, "", "ls-tree", common)
+		tree := f.git(t, headPath, baseFile+"\n"+f.headFile+"\n", "mktree")
+		f.head = f.git(t, headPath, "", "commit-tree", tree, "-p", common, "-m", "head")
+		f.git(t, headPath, "", "update-ref", "refs/heads/feature", f.head)
+	}
+	return f
+}
+
+func (f mergeGitFixture) git(t *testing.T, path, input string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command(f.binary, args...)
+	cmd.Dir = path
+	cmd.Env = platformgit.Environment(map[string]string{
+		"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
+		"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com",
+	})
+	cmd.Stdin = strings.NewReader(input)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, output)
+	}
+	return strings.TrimSuffix(string(output), "\n")
+}
+
+func (f mergeGitFixture) assertTarget(t *testing.T, want string) {
+	t.Helper()
+	if got := revParseRef(t, f.binary, f.basePath, "main"); got != want {
+		t.Fatalf("target = %s, want %s", got, want)
+	}
+}
+
+func (f mergeGitFixture) assertMerged(t *testing.T, pr PullRequest, input MergeInput) {
+	t.Helper()
+	if pr.State != StateMerged || pr.MergeCommitOID == "" || pr.MergedAt == nil || pr.MergedBy != input.Actor.UserID {
+		t.Fatalf("merged pull request = %+v", pr)
+	}
+	f.assertTarget(t, pr.MergeCommitOID)
+	if got := f.git(t, f.basePath, "", "rev-list", "--count", "--merges", "refs/heads/main"); got != "1" {
+		t.Fatalf("reachable merge count = %s, want 1", got)
+	}
+	want := fmt.Sprintf("%s %s\n%s <%s>\n%s <%s>\n%d %d\n%s (#%d)",
+		f.base, f.head, input.Author.Name, input.Author.Email, input.Committer.Name, input.Committer.Email,
+		pr.MergedAt.Unix(), pr.MergedAt.Unix(), pr.Title, pr.Number)
+	if got := f.git(t, f.basePath, "", "show", "-s", "--format=%P%n%an <%ae>%n%cn <%ce>%n%at %ct%n%s", pr.MergeCommitOID); got != want {
+		t.Fatalf("commit metadata = %q, want %q", got, want)
+	}
+	baseFile := f.git(t, f.basePath, "", "ls-tree", f.base)
+	if got := f.git(t, f.basePath, "", "ls-tree", pr.MergeCommitOID); got != baseFile+"\n"+f.headFile {
+		t.Fatalf("merged tree = %q", got)
+	}
+}
+
+type mergeTestRunner struct {
+	*platformgit.Runner
+	afterCreate, beforeUpdate func()
+	updates                   int
+}
+
+func (r *mergeTestRunner) CreateMergeCommit(ctx context.Context, req platformgit.MergeCommitRequest) (string, error) {
+	oid, err := r.Runner.CreateMergeCommit(ctx, req)
+	if err == nil && r.afterCreate != nil {
+		r.afterCreate()
+	}
+	return oid, err
+}
+
+func (r *mergeTestRunner) UpdateMergeRef(ctx context.Context, req platformgit.MergeRefUpdate) error {
+	r.updates++
+	if r.beforeUpdate != nil {
+		r.beforeUpdate()
+	}
+	return r.Runner.UpdateMergeRef(ctx, req)
+}
+
+type mergeTestStore struct {
+	pr               PullRequest
+	attempt          MergeAttempt
+	requirement      ReviewRequirement
+	afterPrepare     func()
+	failAfterPublish bool
+	reads            int
+}
+
+func (s *mergeTestStore) Get(_ context.Context, repositoryID string, number int64) (PullRequest, error) {
+	s.reads++
+	if repositoryID != s.pr.RepositoryID || number != s.pr.Number {
+		return PullRequest{}, ErrNotFound
+	}
+	return s.pr, nil
+}
+
+func (s *mergeTestStore) snapshot() ReviewRequirementSnapshot {
+	return ReviewRequirementSnapshot{HeadOID: s.pr.ResolvedHeadOID, AuthorID: s.pr.AuthorID, Requirement: s.requirement}
+}
+
+func (s *mergeTestStore) LoadReviewRequirementSnapshot(context.Context, string, int64) (ReviewRequirementSnapshot, error) {
+	return s.snapshot(), nil
+}
+
+func (s *mergeTestStore) PrepareMerge(_ context.Context, pr PullRequest, attempt MergeAttempt) error {
+	if err := s.pr.Mergeable(); err != nil {
+		return err
+	}
+	if s.pr.Version != pr.Version {
+		return ErrConflict
+	}
+	s.pr.mergePending, s.attempt = true, attempt
+	if s.afterPrepare != nil {
+		s.afterPrepare()
+	}
+	return nil
+}
+
+func (s *mergeTestStore) CompleteMerge(_ context.Context, _ string, _ int64, attemptID string, publish MergePublication) (PullRequest, error) {
+	if attemptID != "" && s.attempt.ID != attemptID {
+		return PullRequest{}, ErrConflict
+	}
+	if !s.pr.mergePending {
+		return s.pr, nil
+	}
+	applied, err := publish(nil, s.pr, s.attempt, s.snapshot())
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if applied && s.failAfterPublish {
+		s.failAfterPublish = false
+		return PullRequest{}, errors.New("interrupted after publishing merge")
+	}
+	if applied {
+		s.pr.State, s.pr.MergeCommitOID = StateMerged, s.attempt.CommitOID
+		at := s.attempt.MergedAt
+		s.pr.MergedAt, s.pr.MergedBy = &at, s.attempt.ActorID
+		s.pr.Version++
+	}
+	s.pr.mergePending, s.attempt = false, MergeAttempt{}
+	return s.pr, nil
+}
