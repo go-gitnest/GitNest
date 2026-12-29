@@ -10,38 +10,120 @@ import (
 )
 
 // Personal access tokens.
-//
-// The minimum a Git client needs to authenticate as an account, and nothing more.
-// `docs/roadmap/04-api-and-extensibility.md` W4.8 owns the full model — fine-grained
-// tokens, resource selectors, scope strings beyond `repo`, expiry policy, and the
-// last-used instant — and the migration that created this table records why the
-// minimum lives in phase 1 instead: the phase-1 **exit criteria** require that an
-// invited contributor can push, which is impossible without a credential a Git client
-// can present, and no phase-1 workstream delivered one.
-//
-// What is deliberately **not** here, so a later phase does not have to undo it:
-//
-//   - **No scope enforcement beyond `repo`.** The database refuses to store a scope the
-//     code does not enforce, so a token can never carry a restriction that is not
-//     applied. A single `repo` scope means "repository access at the level the account
-//     holds", which is the whole of what phase 1 authorizes.
-//   - **No expiry.** W4.8 defines the policy. A column that a later phase fills is not a
-//     behaviour, and pretending otherwise here would be a security claim nobody tested.
-//   - **No last-used update.** The column exists so adding the write is not a migration;
-//     the write belongs with the workstream that defines what "used" means for a
-//     fine-grained token.
 
-// ScopeRepo is the one scope phase 1 grants.
-//
-// It is the GitHub classic scope name, because a client that sends one should not have
-// to learn a second vocabulary, and because W4.8's model is defined in those terms.
-const ScopeRepo = "repo"
+// TokenKind identifies the two PAT models exposed by the API.
+type TokenKind string
+
+const (
+	TokenKindClassic     TokenKind = "classic"
+	TokenKindFineGrained TokenKind = "fine_grained"
+	// Short aliases keep the domain pleasant for callers that already use
+	// Kind-prefixed enums elsewhere in identity.
+	KindClassic     = TokenKindClassic
+	KindFineGrained = TokenKindFineGrained
+)
+
+// FineGrainedSelector identifies the repositories a fine-grained token can reach.
+type FineGrainedSelector string
+
+const (
+	SelectorAllUserRepositories       FineGrainedSelector = "all_user_repositories"
+	SelectorSelectedRepositories      FineGrainedSelector = "selected_repositories"
+	SelectorOwner                     FineGrainedSelector = "owner"
+	SelectorAllUserRepos                                  = SelectorAllUserRepositories
+	SelectorSelectedRepos                                 = SelectorSelectedRepositories
+	TokenSelectorAllUserRepositories                      = SelectorAllUserRepositories
+	TokenSelectorSelectedRepositories                     = SelectorSelectedRepositories
+	TokenSelectorOwner                                    = SelectorOwner
+)
+
+// FineGrainedPermission is one resource-level grant. RepositoryID is set for a
+// selected repository, and OwnerID is set for an owner selector or an
+// owner-scoped permission.
+type FineGrainedPermission struct {
+	Resource     string
+	Level        string
+	RepositoryID string
+	OwnerID      string
+}
+
+// TokenPermission is a short compatibility name for a fine-grained grant.
+type TokenPermission = FineGrainedPermission
+
+// FineGrainedTokenPermission is an explicit name for callers that prefer the
+// token domain terminology.
+type FineGrainedTokenPermission = FineGrainedPermission
+
+// TokenCredential is the non-secret authorization material attached to a user
+// after token authentication. It is deliberately separate from Token so a
+// listing cannot accidentally expose credential metadata that is not needed by
+// a response.
+type TokenCredential struct {
+	Kind            TokenKind
+	Scopes          []string
+	Selector        FineGrainedSelector
+	SelectorOwnerID string
+	Permissions     []FineGrainedPermission
+}
+
+// Classic PAT scopes accepted by GitHub-compatible clients. The repository
+// service currently consumes repo/public_repo for repository access. Keeping
+// the complete fixed registry here lets creation reject typos while later
+// services can add enforcement without changing the token storage contract.
+const (
+	ScopeRepo             = "repo"
+	ScopeRepoStatus       = "repo:status"
+	ScopeRepoDeployment   = "repo_deployment"
+	ScopePublicRepo       = "public_repo"
+	ScopeRepoInvite       = "repo:invite"
+	ScopeSecurityEvents   = "security_events"
+	ScopeAdminRepoHook    = "admin:repo_hook"
+	ScopeWriteRepoHook    = "write:repo_hook"
+	ScopeReadRepoHook     = "read:repo_hook"
+	ScopeAdminOrg         = "admin:org"
+	ScopeWriteOrg         = "write:org"
+	ScopeReadOrg          = "read:org"
+	ScopeManageRunnersOrg = "manage_runners:org"
+	ScopeSelfRunner       = "self:runner"
+	ScopeWorkflow         = "workflow"
+	ScopeUser             = "user"
+	ScopeReadUser         = "read:user"
+	ScopeUserEmail        = "user:email"
+	ScopeUserFollow       = "user:follow"
+	ScopeDeleteRepo       = "delete_repo"
+	ScopeWriteDiscussion  = "write:discussion"
+	ScopeReadDiscussion   = "read:discussion"
+	ScopeAdminPublicKey   = "admin:public_key"
+	ScopeWritePublicKey   = "write:public_key"
+	ScopeReadPublicKey    = "read:public_key"
+	ScopeAdminGPGKey      = "admin:gpg_key"
+	ScopeWriteGPGKey      = "write:gpg_key"
+	ScopeReadGPGKey       = "read:gpg_key"
+	ScopeNotifications    = "notifications"
+	ScopeGist             = "gist"
+	ScopeCodespace        = "codespace"
+	ScopeCopilot          = "copilot"
+	ScopePackages         = "packages"
+	ScopeReadPackages     = "read:packages"
+	ScopeWritePackages    = "write:packages"
+	ScopeDeletePackages   = "delete:packages"
+)
 
 // ScopeSet is every scope this build accepts, in the order a message should list them.
 //
 // It is a list rather than a map so a refusal can name the accepted values in a stable
 // order, which is what makes the message testable.
-var ScopeSet = []string{ScopeRepo}
+var ScopeSet = []string{
+	ScopeRepo, ScopeRepoStatus, ScopeRepoDeployment, ScopePublicRepo,
+	ScopeRepoInvite, ScopeSecurityEvents, ScopeAdminRepoHook, ScopeWriteRepoHook,
+	ScopeReadRepoHook, ScopeAdminOrg, ScopeWriteOrg, ScopeReadOrg,
+	ScopeManageRunnersOrg, ScopeSelfRunner, ScopeWorkflow, ScopeUser, ScopeReadUser,
+	ScopeUserEmail, ScopeUserFollow, ScopeDeleteRepo, ScopeWriteDiscussion,
+	ScopeReadDiscussion, ScopeAdminPublicKey, ScopeWritePublicKey, ScopeReadPublicKey,
+	ScopeAdminGPGKey, ScopeWriteGPGKey, ScopeReadGPGKey, ScopeNotifications,
+	ScopeGist, ScopeCodespace, ScopeCopilot, ScopePackages, ScopeReadPackages,
+	ScopeWritePackages, ScopeDeletePackages,
+}
 
 // Token length bounds.
 //
@@ -70,12 +152,17 @@ const (
 // this type travels to transports and into responses, and a stored digest must not
 // travel with it.
 type Token struct {
-	ID        string
-	UserID    string
-	Name      string
-	Prefix    string
-	Scopes    []string
-	CreatedAt time.Time
+	ID              string
+	UserID          string
+	Name            string
+	Prefix          string
+	Kind            TokenKind
+	Scopes          []string
+	Selector        FineGrainedSelector
+	SelectorOwnerID string
+	Permissions     []FineGrainedPermission
+	CreatedAt       time.Time
+	ExpiresAt       *time.Time
 	// LastUsedAt is nil until W4.8 records a use.
 	LastUsedAt *time.Time
 	// RevokedAt is nil while the token works.
@@ -97,9 +184,17 @@ func (t Token) HasScope(scope string) bool {
 
 // NewTokenInput is a request to create a token.
 type NewTokenInput struct {
-	UserID string
-	Name   string
-	Scopes []string
+	UserID              string
+	Name                string
+	Scopes              []string
+	Kind                TokenKind
+	TokenKind           TokenKind
+	ExpiresAt           *time.Time
+	Selector            FineGrainedSelector
+	SelectorType        FineGrainedSelector
+	SelectorOwnerID     string
+	Permissions         []FineGrainedPermission
+	ResourcePermissions []FineGrainedPermission
 }
 
 // ValidateNormalized checks a creation request and returns it normalized.
@@ -108,7 +203,33 @@ type NewTokenInput struct {
 // says `["repo", "repo"]` stores one scope rather than a set that compares unequal to an
 // identical grant.
 func (i NewTokenInput) ValidateNormalized() (NewTokenInput, error) {
-	normalized := NewTokenInput{UserID: i.UserID, Name: strings.TrimSpace(i.Name)}
+	kind := i.Kind
+	if kind == "" {
+		kind = i.TokenKind
+	}
+	selector := i.Selector
+	if selector == "" {
+		selector = i.SelectorType
+	}
+	permissionsInput := i.Permissions
+	if len(permissionsInput) == 0 {
+		permissionsInput = i.ResourcePermissions
+	}
+	normalized := NewTokenInput{
+		UserID: i.UserID, Name: strings.TrimSpace(i.Name), Kind: kind,
+		ExpiresAt: i.ExpiresAt, Selector: selector,
+		SelectorOwnerID: strings.TrimSpace(i.SelectorOwnerID),
+	}
+	legacyClassic := normalized.Kind == ""
+	if normalized.Kind == "" {
+		normalized.Kind = TokenKindClassic
+	}
+	if normalized.Kind == TokenKind("fine-grained") {
+		normalized.Kind = TokenKindFineGrained
+	}
+	if normalized.Kind != TokenKindClassic && normalized.Kind != TokenKindFineGrained {
+		return NewTokenInput{}, fmt.Errorf("the token kind %q is not supported", normalized.Kind)
+	}
 
 	if normalized.Name == "" {
 		return NewTokenInput{}, errors.New("a token needs a name")
@@ -134,21 +255,85 @@ func (i NewTokenInput) ValidateNormalized() (NewTokenInput, error) {
 			return NewTokenInput{}, fmt.Errorf("the scope %q is not one this server grants; accepted scopes are %s",
 				scope, strings.Join(ScopeSet, ", "))
 		}
+		// Calls made through the phase-1 service contract omitted Kind and
+		// were explicitly limited to repo. The API and W4.8 callers name the
+		// classic kind and receive the complete fixed registry above.
+		if legacyClassic && scope != ScopeRepo {
+			return NewTokenInput{}, fmt.Errorf("the scope %q is not one this server grants; accepted scopes are %s",
+				scope, ScopeRepo)
+		}
 		if seen[scope] {
 			continue
 		}
 		seen[scope] = true
 		normalized.Scopes = append(normalized.Scopes, scope)
 	}
-	if len(normalized.Scopes) == 0 {
+	if normalized.Kind == TokenKindClassic && len(normalized.Scopes) == 0 {
 		// A token with no scope would authenticate a caller and grant it nothing, which is
 		// indistinguishable from a broken token. Defaulting to `repo` is what a client
 		// asking for "a token" means.
 		normalized.Scopes = []string{ScopeRepo}
 	}
+	if normalized.Kind == TokenKindFineGrained {
+		if len(normalized.Scopes) != 0 {
+			return NewTokenInput{}, errors.New("fine-grained tokens cannot carry classic scopes")
+		}
+		normalized.Scopes = []string{}
+		if normalized.Selector == FineGrainedSelector("all") {
+			normalized.Selector = SelectorAllUserRepositories
+		}
+		if normalized.Selector == FineGrainedSelector("selected") {
+			normalized.Selector = SelectorSelectedRepositories
+		}
+		if normalized.Selector != SelectorAllUserRepositories && normalized.Selector != SelectorSelectedRepositories && normalized.Selector != SelectorOwner {
+			return NewTokenInput{}, errors.New("a fine-grained token needs a valid repository selector")
+		}
+		if normalized.Selector == SelectorOwner && normalized.SelectorOwnerID == "" {
+			return NewTokenInput{}, errors.New("an owner selector needs an owner")
+		}
+		if normalized.Selector == SelectorSelectedRepositories && len(permissionsInput) == 0 {
+			return NewTokenInput{}, errors.New("a selected-repository token needs at least one repository permission")
+		}
+		permissions := make([]FineGrainedPermission, 0, len(permissionsInput))
+		seenPermissions := map[string]bool{}
+		for _, permission := range permissionsInput {
+			permission.Resource = strings.TrimSpace(permission.Resource)
+			permission.Level = strings.TrimSpace(permission.Level)
+			permission.RepositoryID = strings.TrimSpace(permission.RepositoryID)
+			permission.OwnerID = strings.TrimSpace(permission.OwnerID)
+			if permission.Resource == "" || (permission.Level != "read" && permission.Level != "write" && permission.Level != "admin") {
+				return NewTokenInput{}, errors.New("a fine-grained permission needs a resource and read, write, or admin level")
+			}
+			if normalized.Selector == SelectorSelectedRepositories && permission.RepositoryID == "" {
+				return NewTokenInput{}, errors.New("selected-repository permissions need a repository")
+			}
+			if normalized.Selector == SelectorOwner && permission.OwnerID == "" {
+				permission.OwnerID = normalized.SelectorOwnerID
+			}
+			key := permission.Resource + "\x00" + permission.Level + "\x00" + permission.RepositoryID + "\x00" + permission.OwnerID
+			if !seenPermissions[key] {
+				seenPermissions[key] = true
+				permissions = append(permissions, permission)
+			}
+		}
+		if normalized.Selector == SelectorAllUserRepositories && len(permissions) == 0 {
+			permissions = append(permissions, FineGrainedPermission{Resource: "contents", Level: "read"})
+		}
+		normalized.Permissions = permissions
+	} else {
+		// Classic credentials use only scope strings. Discarding fine-grained
+		// selector fields here keeps the persisted row internally consistent
+		// even when a client sends fields meant for the other token kind.
+		normalized.Selector = ""
+		normalized.SelectorOwnerID = ""
+		normalized.Permissions = nil
+	}
 	// The order is fixed rather than the order the caller supplied, so a listing reads
 	// the same way regardless of how it was requested.
 	sortScopes(normalized.Scopes)
+	normalized.TokenKind = normalized.Kind
+	normalized.SelectorType = normalized.Selector
+	normalized.ResourcePermissions = append([]FineGrainedPermission(nil), normalized.Permissions...)
 	return normalized, nil
 }
 
@@ -186,12 +371,17 @@ func scopeRank(scope string) int {
 // It carries the digest and the prefix, and never the token itself: the raw value is
 // returned to the caller once and is not part of anything stored.
 type NewTokenRecord struct {
-	ID          string
-	UserID      string
-	Name        string
-	TokenPrefix string
-	TokenHash   []byte
-	Scopes      []string
+	ID              string
+	UserID          string
+	Name            string
+	TokenPrefix     string
+	TokenHash       []byte
+	Scopes          []string
+	Kind            TokenKind
+	ExpiresAt       *time.Time
+	Selector        FineGrainedSelector
+	SelectorOwnerID string
+	Permissions     []FineGrainedPermission
 }
 
 // PrefixOf returns the display prefix of a token.

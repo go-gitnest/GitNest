@@ -199,12 +199,27 @@ func (s *Service) ResolveSession(ctx context.Context, sessionToken string) (User
 	return s.store.FindSessionByToken(ctx, HashToken(sessionToken))
 }
 
-// Logout revokes one session.
+// Logout revokes the presented browser session or personal access token through
+// the same server-side revocation path.
 func (s *Service) Logout(ctx context.Context, sessionToken string) error {
 	if sessionToken == "" {
 		return ErrInvalidToken
 	}
-	return s.store.RevokeSessionByToken(ctx, HashToken(sessionToken))
+	err := s.store.RevokeSessionByToken(ctx, HashToken(sessionToken))
+	if err == nil || !errors.Is(err, ErrInvalidToken) {
+		return err
+	}
+	// API clients may use a PAT as their Authorization credential. Logout is
+	// the same revocation operation for that credential, routed through the
+	// token service rather than silently treating it as a browser session.
+	user, token, tokenErr := s.ResolveToken(ctx, sessionToken)
+	if tokenErr != nil {
+		return err
+	}
+	if _, revokeErr := s.store.RevokeToken(ctx, user.ID, token.ID); revokeErr != nil {
+		return revokeErr
+	}
+	return nil
 }
 
 // RotateCSRFToken issues a fresh CSRF token for a live session and returns the

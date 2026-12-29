@@ -699,12 +699,17 @@ func (f *fakeStore) CreateToken(_ context.Context, record NewTokenRecord) (Token
 	defer f.mu.Unlock()
 
 	created := Token{
-		ID:        record.ID,
-		UserID:    record.UserID,
-		Name:      record.Name,
-		Prefix:    record.TokenPrefix,
-		Scopes:    append([]string(nil), record.Scopes...),
-		CreatedAt: time.Now().UTC(),
+		ID:              record.ID,
+		UserID:          record.UserID,
+		Name:            record.Name,
+		Prefix:          record.TokenPrefix,
+		Kind:            record.Kind,
+		Scopes:          append([]string(nil), record.Scopes...),
+		ExpiresAt:       record.ExpiresAt,
+		Selector:        record.Selector,
+		SelectorOwnerID: record.SelectorOwnerID,
+		Permissions:     append([]FineGrainedPermission(nil), record.Permissions...),
+		CreatedAt:       time.Now().UTC(),
 	}
 	f.tokens[record.ID] = &fakeToken{
 		token:     created,
@@ -721,6 +726,11 @@ func (f *fakeStore) FindTokenByHash(_ context.Context, tokenHash []byte) (User, 
 		if stored.revoked || !DigestsMatch(stored.tokenHash, tokenHash) {
 			continue
 		}
+		if stored.token.ExpiresAt != nil && !stored.token.ExpiresAt.After(time.Now()) {
+			return User{}, Token{}, ErrExpiredToken
+		}
+		now := time.Now().UTC()
+		stored.token.LastUsedAt = &now
 		// The account is resolved from the token, exactly as the join does.
 		for _, account := range f.users {
 			if account.user.ID != stored.token.UserID {

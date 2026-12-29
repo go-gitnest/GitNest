@@ -278,10 +278,7 @@ func resolveAccount(w http.ResponseWriter, r *http.Request, owners RepositoryOwn
 // It carries identity only: no role, no scope, no pre-decided permission. Every
 // access answer is the service's.
 func principalFor(user identity.User) repository.Principal {
-	if user.ID == "" {
-		return repository.Anonymous()
-	}
-	return repository.User(user.ID, user.IsAdmin)
+	return repository.PrincipalForUser(user)
 }
 
 // requestContextFor keeps the part of a request an audit record stores.

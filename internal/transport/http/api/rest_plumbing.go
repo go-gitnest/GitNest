@@ -302,14 +302,25 @@ type InstallationResponse struct {
 }
 
 type AccessTokenMetadataResponse struct {
-	ID         string        `json:"id"`
-	Name       string        `json:"name"`
-	Prefix     string        `json:"prefix"`
-	Scopes     []string      `json:"scopes"`
-	CreatedAt  APITimestamp  `json:"created_at"`
-	ExpiresAt  *APITimestamp `json:"expires_at"`
-	LastUsedAt *APITimestamp `json:"last_used_at"`
-	RevokedAt  *APITimestamp `json:"revoked_at"`
+	ID                  string                          `json:"id"`
+	Name                string                          `json:"name"`
+	Prefix              string                          `json:"prefix"`
+	Kind                string                          `json:"kind"`
+	Scopes              []string                        `json:"scopes"`
+	RepositorySelection string                          `json:"repository_selection,omitempty"`
+	SelectorOwnerID     string                          `json:"selector_owner_id,omitempty"`
+	Permissions         []AccessTokenPermissionResponse `json:"permissions,omitempty"`
+	CreatedAt           APITimestamp                    `json:"created_at"`
+	ExpiresAt           *APITimestamp                   `json:"expires_at"`
+	LastUsedAt          *APITimestamp                   `json:"last_used_at"`
+	RevokedAt           *APITimestamp                   `json:"revoked_at"`
+}
+
+type AccessTokenPermissionResponse struct {
+	Resource     string `json:"resource"`
+	Level        string `json:"level"`
+	RepositoryID string `json:"repository_id,omitempty"`
+	OwnerID      string `json:"owner_id,omitempty"`
 }
 
 // PublicResponseTypes is the explicit registry used by the allowlist test and
