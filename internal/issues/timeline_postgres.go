@@ -32,23 +32,25 @@ func (s *PostgresStore) TimelineBatch(ctx context.Context, issue Issue, after *C
 			       NULL::uuid AS linked_repo, NULL::bigint AS linked_number,
 			       NULL::uuid AS comment_id,
 			       NULLIF(audit.detail #>> '{closed_by_pull_request,repository_id}', '')::uuid AS closed_by_pr_repo,
-			       NULLIF(audit.detail #>> '{closed_by_pull_request,number}', '')::bigint AS closed_by_pr_number
+			       NULLIF(audit.detail #>> '{closed_by_pull_request,number}', '')::bigint AS closed_by_pr_number,
+			       audit.detail ->> 'assignee_username' AS assignee_name
 			FROM audit_events AS audit
 			WHERE audit.scope_type = 'issue' AND audit.scope_id = $1
-			  AND audit.action IN ('issue.created', 'issue.closed', 'issue.reopened')
+			  AND audit.action IN ('issue.created', 'issue.closed', 'issue.reopened',
+			                       'issue.assigned', 'issue.unassigned')
 			UNION ALL
 			SELECT comment.id, comment.created_at, 'commented', comment.author_id,
-			       NULL, NULL, NULL, NULL, comment.id, NULL, NULL
+			       NULL, NULL, NULL, NULL, comment.id, NULL, NULL, NULL
 			FROM issue_comments AS comment
 			WHERE comment.issue_id = $1 AND comment.deleted_at IS NULL
 			UNION ALL
 			SELECT reference.id, reference.created_at, 'referenced', NULL, NULL, NULL,
 			       reference.target_repository_id, reference.target_number,
-			       reference.source_comment_id, NULL, NULL
+			       reference.source_comment_id, NULL, NULL, NULL
 			FROM issue_references AS reference WHERE reference.source_issue_id = $1
 			UNION ALL
 			SELECT reference.id, reference.created_at, 'cross-referenced', NULL, NULL, NULL,
-			       source.repository_id, source.number, reference.source_comment_id, NULL, NULL
+			       source.repository_id, source.number, reference.source_comment_id, NULL, NULL, NULL
 			FROM issue_references AS reference
 			JOIN issues AS source ON source.id = reference.source_issue_id
 			WHERE reference.target_repository_id = $2 AND reference.target_number = $3
@@ -56,7 +58,7 @@ func (s *PostgresStore) TimelineBatch(ctx context.Context, issue Issue, after *C
 			SELECT link.id, link.created_at,
 			       CASE WHEN link.explicit OR link.closing_keyword THEN 'linked' ELSE 'cross-referenced' END,
 			       link.created_by, NULL, NULL,
-			       pull_request.repository_id, pull_request.number, NULL, NULL, NULL
+			       pull_request.repository_id, pull_request.number, NULL, NULL, NULL, NULL
 			FROM linked_issues AS link
 			JOIN pull_requests AS pull_request ON pull_request.id = link.pull_request_id
 			WHERE link.issue_repository_id = $2 AND link.issue_number = $3
@@ -64,7 +66,7 @@ func (s *PostgresStore) TimelineBatch(ctx context.Context, issue Issue, after *C
 			SELECT event.event_id, event.event_created_at, event.event_action,
 			       event.event_actor_id, event.previous_state, event.next_state,
 			       event.linked_repo, event.linked_number, event.comment_id,
-			       event.closed_by_pr_repo, event.closed_by_pr_number
+			       event.closed_by_pr_repo, event.closed_by_pr_number, event.assignee_name
 			FROM events AS event
 			WHERE $4::timestamptz IS NULL OR (event.event_created_at, event.event_id) > ($4, $5::uuid)
 			ORDER BY event.event_created_at, event.event_id LIMIT $6
@@ -87,7 +89,8 @@ func (s *PostgresStore) TimelineBatch(ctx context.Context, issue Issue, after *C
 		       COALESCE(batch.closed_by_pr_repo::text, '') AS closed_by_pr_repository_id,
 		       COALESCE(pr_owner.username, '') AS closed_by_pr_owner,
 		       COALESCE(pr_repo.name, '') AS closed_by_pr_repository,
-		       COALESCE(batch.closed_by_pr_number, 0) AS closed_by_pr_number
+		       COALESCE(batch.closed_by_pr_number, 0) AS closed_by_pr_number,
+		       COALESCE(batch.assignee_name, '') AS assignee_name
 		FROM batch
 		LEFT JOIN users AS actor ON actor.id = batch.event_actor_id
 		LEFT JOIN repositories AS repo ON repo.id = batch.linked_repo
@@ -107,7 +110,8 @@ func (s *PostgresStore) TimelineBatch(ctx context.Context, issue Issue, after *C
 			&row.From, &row.To, &row.LinkedRepositoryID, &row.Owner,
 			&row.Repository, &row.Number, &row.CommentNumber,
 			&row.ClosedByPullRequestRepositoryID, &row.ClosedByPullRequestOwner,
-			&row.ClosedByPullRequestRepository, &row.ClosedByPullRequestNumber); err != nil {
+			&row.ClosedByPullRequestRepository, &row.ClosedByPullRequestNumber,
+			&row.AssigneeName); err != nil {
 			return nil, fmt.Errorf("read a timeline event: %w", err)
 		}
 		result = append(result, row)

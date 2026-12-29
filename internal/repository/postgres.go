@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/go-gitnest/GitNest/internal/assignees"
 	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -377,6 +378,15 @@ func (s *PostgresStore) AcceptTransfer(ctx context.Context, id string, event aud
 	if _, err := tx.ExecContext(ctx, `UPDATE repository_transfers SET status='accepted', updated_at=NOW() WHERE id=$1`, id); err != nil {
 		return Repository{}, fmt.Errorf("record accepted repository transfer: %w", err)
 	}
+	// Ownership moved: assignments whose explicit grant came from the old
+	// owner or organization end here, in the transfer's transaction.
+	// Direct collaborators keep theirs, because their grant is on the
+	// repository itself and survives the move.
+	if _, err := assignees.PruneTx(ctx, tx, event, assignees.Scope{
+		RepositoryID: transfer.RepositoryID,
+	}, "access_revoked"); err != nil {
+		return Repository{}, err
+	}
 	if err := audit.Record(ctx, tx, event); err != nil {
 		return Repository{}, err
 	}
@@ -648,6 +658,15 @@ func (s *PostgresStore) RemoveCollaborator(ctx context.Context, repoID, userID s
 		return ErrNotFound
 	}
 
+	// Assignments backed by this grant end with it, in this transaction,
+	// unless another explicit grant (organization, team, fork upstream)
+	// still covers the account. The scope includes forks below this
+	// repository, which inherit the grant being revoked.
+	if _, err := assignees.PruneTx(ctx, tx, event, assignees.Scope{
+		UserID: userID, RepositoryID: repoID,
+	}, "access_revoked"); err != nil {
+		return err
+	}
 	if err := audit.Record(ctx, tx, event); err != nil {
 		return err
 	}
