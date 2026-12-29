@@ -204,6 +204,10 @@ func (a *App) Run(ctx context.Context) error {
 	issueService := issues.NewService(repositories, issues.NewPostgresStore(db.DB).WithNotifications(inbox)).
 		WithReferences(refs)
 	api.RegisterIssues(mux, accounts, owners, repositories, issueService)
+	api.RegisterGraphQL(mux, api.GraphQLServices{
+		Accounts: accounts, Owners: owners, Repositories: repositories,
+		Organizations: organizationService, Issues: issueService, PullRequests: pullRequests,
+	}, api.DefaultGraphQLConfig())
 
 	// The comment surface, built on the comment service, which answers its own access questions
 	// through the same repository service the other transports call. It depends on the issue service

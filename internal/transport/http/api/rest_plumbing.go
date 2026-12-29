@@ -323,6 +323,30 @@ type AccessTokenPermissionResponse struct {
 	OwnerID      string `json:"owner_id,omitempty"`
 }
 
+// OAuthAppResponse and OAuthAuthorizationResponse deliberately contain only
+// public metadata. Client secrets and authorization tokens never have a
+// response projection.
+type OAuthAppResponse struct {
+	ClientID    string       `json:"client_id"`
+	Name        string       `json:"name"`
+	Description string       `json:"description,omitempty"`
+	HomepageURL string       `json:"homepage_url,omitempty"`
+	CreatedAt   APITimestamp `json:"created_at"`
+}
+
+type OAuthAuthorizationResponse struct {
+	ClientID  string            `json:"client_id"`
+	App       *OAuthAppResponse `json:"app"`
+	Scopes    []string          `json:"scopes"`
+	CreatedAt APITimestamp      `json:"created_at"`
+}
+
+type InstallationTokenResponse struct {
+	Token       string            `json:"token"`
+	ExpiresAt   APITimestamp      `json:"expires_at"`
+	Permissions map[string]string `json:"permissions,omitempty"`
+}
+
 // PublicResponseTypes is the explicit registry used by the allowlist test and
 // by future schema/document generators.  It intentionally excludes request
 // bodies and the operational probe shape.
@@ -336,7 +360,8 @@ var PublicResponseTypes = []reflect.Type{
 	reflect.TypeOf(ReleaseAssetResponse{}), reflect.TypeOf(CheckRunResponse{}), reflect.TypeOf(CheckSuiteResponse{}),
 	reflect.TypeOf(WorkflowRunResponse{}), reflect.TypeOf(NotificationResponse{}), reflect.TypeOf(HookResponse{}),
 	reflect.TypeOf(HookDeliveryResponse{}), reflect.TypeOf(AppResponse{}), reflect.TypeOf(InstallationResponse{}),
-	reflect.TypeOf(AccessTokenMetadataResponse{}),
+	reflect.TypeOf(AccessTokenMetadataResponse{}), reflect.TypeOf(OAuthAppResponse{}),
+	reflect.TypeOf(OAuthAuthorizationResponse{}), reflect.TypeOf(InstallationTokenResponse{}),
 }
 
 // ValidateResponseAllowlist validates the structural REST safety rules.  It is
