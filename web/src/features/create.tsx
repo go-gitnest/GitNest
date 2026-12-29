@@ -128,7 +128,7 @@ export function CreateRepository({ t, signedIn, account }: CreateProps): ReactEl
           />
         </p>
 
-        <fieldset>
+        <fieldset className="visibility-box">
           <legend>{t('app.create.visibility')}</legend>
           <p id={clueId} className="hint">
             {t('app.create.visibility_hint')}

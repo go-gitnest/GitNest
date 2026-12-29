@@ -274,7 +274,7 @@ export function RepositorySettings({ t, signedIn, owner, repo, confirmationWord 
           ) : null}
         </p>
 
-        <p>
+        <p className="checkbox-row">
           <input
             id={archivedId}
             name="archived"
@@ -324,7 +324,7 @@ export function RepositorySettings({ t, signedIn, owner, repo, confirmationWord 
       {collaborators.length === 0 ? (
         <p>{t('app.settings.no_collaborators')}</p>
       ) : (
-        <ul className="collaborators">
+        <ul className="collaborators list-container">
           {collaborators.map((grant) => (
             <li key={grant.login}>
               <span className="collaborator-name">{grant.login}</span>

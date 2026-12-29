@@ -641,3 +641,35 @@ button[type="submit"]:disabled {
     flex: 1 1 100%;
   }
 }
+
+/* GitHub layout replication: 62px header, repo tabs, list containers,
+   boxed form groups. Tokens only, so light/dark both follow. */
+:root { --header-bg: #ffffff; --header-fg: #1f2328; }
+:root[data-theme="github-dark"], :root[data-theme="dark"] { --header-bg: #010409; --header-fg: #f0f6fc; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="github"]):not([data-theme="light"]) { --header-bg: #010409; --header-fg: #f0f6fc; }
+}
+.app-header { min-height: 62px; padding: 0 16px; background: var(--header-bg); color: var(--header-fg); flex-wrap: nowrap; }
+.app-logo { display: inline-flex; color: var(--header-fg); }
+.app-breadcrumb { font-size: 14px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.breadcrumb-repo strong { color: var(--header-fg); font-weight: 600; }
+.theme-picker select { background: var(--control-bg); color: var(--foreground); border: 1px solid var(--border); border-radius: 6px; }
+.repo-tabs { display: flex; gap: 4px; padding: 0 16px; border-bottom: 1px solid var(--border); background: var(--background); overflow-x: auto; }
+.repo-tab { padding: 8px 12px; font-size: 14px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+.repo-tab.is-active { color: var(--foreground); font-weight: 600; border-bottom-color: var(--tab-active); }
+.app > section { max-width: 896px; border: none; border-radius: 0; padding: 24px 16px; margin-top: 0; }
+.app > section h2 { font-size: 24px; font-weight: 400; border-bottom: 1px solid var(--border); padding-bottom: 16px; }
+fieldset { border: none; border-top: 1px solid var(--border); border-radius: 0; padding: 16px 0 0; }
+legend { font-size: 16px; font-weight: 600; padding: 0; }
+.checkbox-row { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.checkbox-row label { display: inline; margin: 0; font-weight: 600; }
+.checkbox-row .hint { flex-basis: 100%; margin-left: 24px; }
+.list-container { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.list-container li { padding: 8px 16px; }
+.list-container li:last-child { border-bottom: none; }
+.app > form.signin-form { background: var(--surface); border-radius: 6px; max-width: 308px; padding: 16px; margin-top: 16px; }
+.signin-form h2 { text-align: center; font-size: 24px; font-weight: 300; }
+input[type="text"], input[type="password"], textarea { background: var(--background); }
+.diff-file { border-radius: 6px; }
+.diff-file-header { padding: 8px 16px; }
+button { box-shadow: 0 1px 0 rgba(31,35,40,.04); }
