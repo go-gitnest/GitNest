@@ -8,10 +8,24 @@ name: CI
 
 on:
   push:
+    # Documentation-only changes cannot break the build, and no job reads
+    # docs/, so they do not need a full CI run.
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
 
 permissions:
   contents: read
+
+# A newer push to the same branch or pull request supersedes the run still in
+# flight; main always runs to completion so every merged commit is verified.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   # A missing or inconsistent go.mod must fail the build, not be repaired
@@ -22,12 +36,14 @@ jobs:
   go-format-vet:
     name: Format and vet
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: go.sum
       - name: Check formatting
         run: |
           unformatted="$(gofmt -l cmd internal migrations)"
@@ -38,10 +54,15 @@ jobs:
           fi
       - name: Vet
         run: go vet ./...
+      # The placeholder in web/dist lets this compile without the frontend
+      # build; the unit and container jobs prove the real-assets build.
+      - name: Build
+        run: go build ./...
 
   web-build:
     name: Web assets
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -68,6 +89,12 @@ jobs:
       - name: Build
         working-directory: web
         run: npm run build
+      # Checked here rather than in a separate job: the assets are already on
+      # disk, so a second runner would only re-download them.
+      # docs/architecture/performance.md section 3.4 defines WEB-JS-INITIAL as
+      # 250 KiB gzip, with the documented tolerance and checks enforced here.
+      - name: Check the bundle size budget
+        run: node web/scripts/check-bundle-size.mjs
       - name: Upload the built assets
         uses: actions/upload-artifact@v4
         with:
@@ -75,43 +102,10 @@ jobs:
           path: web/dist
           retention-days: 1
 
-  web-bundle-size:
-    name: Bundle size budget
-    runs-on: ubuntu-latest
-    needs: web-build
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: web-dist
-          path: web/dist
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Check the documented budget
-        # docs/architecture/performance.md section 3.4 defines WEB-JS-INITIAL as
-        # 250 KiB gzip, with the documented tolerance and checks enforced here.
-        run: node web/scripts/check-bundle-size.mjs
-
-  go-build:
-    name: Build
-    runs-on: ubuntu-latest
-    needs: web-build
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - uses: actions/download-artifact@v4
-        with:
-          name: web-dist
-          path: web/dist
-      - run: go build ./...
-
   go-test-unit:
     name: Unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: web-build
     steps:
       - uses: actions/checkout@v4
@@ -119,6 +113,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: go.sum
       # The built assets are downloaded rather than skipped, so the shell handler
       # is exercised against a real build in this job as well as in the
       # integration job.
@@ -128,12 +123,15 @@ jobs:
           path: web/dist
       # Without GITNEST_TEST_DATABASE_URL the database-backed tests skip, which
       # is what this job wants: it proves the suite passes with no infrastructure.
+      # No -race here: the integration job runs the same tests under the race
+      # detector, so paying for it twice only doubles this job's compile time.
       - name: Test
-        run: go test -race ./...
+        run: go test ./...
 
   container-build:
     name: Container image
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: web-build
     steps:
       - uses: actions/checkout@v4
@@ -152,6 +150,8 @@ jobs:
           push: false
           load: true
           tags: gitnest:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
       # The runtime image must not carry Node.js: it is a build-time dependency only,
       # and the release smoke test checks exactly this.
       - name: Assert no Node.js in the runtime image
@@ -206,8 +206,15 @@ jobs:
         if: always()
         run: docker logs gitnest || true
   go-test-integration:
-    name: Integration tests
+    # This is the critical path of the whole workflow, so the packages are
+    # split across two runners, each with its own PostgreSQL service.
+    name: Integration tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     services:
       postgres:
         image: postgres:18
@@ -238,12 +245,25 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: go.sum
       - name: Test against PostgreSQL
-        run: go test -race ./...
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          # Greedy split by test-file count, heaviest package first, so the
+          # two shards finish together instead of one waiting on the other.
+          packages="$(go list -f '{{len .TestGoFiles}} {{len .XTestGoFiles}} {{.ImportPath}}' ./... \
+            | awk '{ print $1 + $2, $3 }' \
+            | sort -rn \
+            | awk -v shard="$SHARD" '{ if (load[0] <= load[1]) { bin = 0 } else { bin = 1 } load[bin] += $1; if (bin == shard) print $2 }')"
+          echo "shard $SHARD packages:"
+          echo "$packages"
+          go test -race $packages
 
   compose-postgres:
     name: Development database recipe
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       # Validates the file and proves a contributor's documented commands work,
