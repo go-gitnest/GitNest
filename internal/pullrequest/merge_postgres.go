@@ -16,6 +16,59 @@ var _ MergeStore = (*PostgresStore)(nil)
 
 var errMergeStore = errors.New("pull-request merge store is not configured")
 
+const selectAllowedMergeMethods = `
+	SELECT allow_merge_commit, allow_squash_merge, allow_rebase_merge
+	FROM repositories WHERE id = $1`
+
+func (s *PostgresStore) GetAllowedMergeMethods(ctx context.Context, repositoryID string) (AllowedMergeMethods, error) {
+	if s == nil || s.db == nil {
+		return AllowedMergeMethods{}, errMergeStore
+	}
+	return readAllowedMergeMethods(s.db.QueryRowContext(ctx, selectAllowedMergeMethods, repositoryID))
+}
+
+func (s *PostgresStore) SetAllowedMergeMethods(ctx context.Context, input StoreSetAllowedMergeMethods) (AllowedMergeMethods, error) {
+	if s == nil || s.db == nil {
+		return AllowedMergeMethods{}, errMergeStore
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return AllowedMergeMethods{}, fmt.Errorf("begin merge methods update: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// This update conflicts with the repository row lock held while a merge
+	// is published, so the final method check agrees with the ref update.
+	methods, err := readAllowedMergeMethods(tx.QueryRowContext(ctx, `
+		UPDATE repositories
+		SET allow_merge_commit = $2, allow_squash_merge = $3, allow_rebase_merge = $4, updated_at = NOW()
+		WHERE id = $1
+		RETURNING allow_merge_commit, allow_squash_merge, allow_rebase_merge`,
+		input.RepositoryID, input.Methods.MergeCommit, input.Methods.Squash, input.Methods.Rebase))
+	if err != nil {
+		return AllowedMergeMethods{}, fmt.Errorf("write allowed merge methods: %w", err)
+	}
+	if err := recordEvent(ctx, tx, input.Event); err != nil {
+		return AllowedMergeMethods{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return AllowedMergeMethods{}, fmt.Errorf("commit merge methods update: %w", err)
+	}
+	return methods, nil
+}
+
+func readAllowedMergeMethods(row *sql.Row) (AllowedMergeMethods, error) {
+	var methods AllowedMergeMethods
+	err := row.Scan(&methods.MergeCommit, &methods.Squash, &methods.Rebase)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AllowedMergeMethods{}, ErrNotFound
+	}
+	if err != nil {
+		return AllowedMergeMethods{}, fmt.Errorf("read allowed merge methods: %w", err)
+	}
+	return methods, nil
+}
+
 func (s *PostgresStore) PrepareMerge(ctx context.Context, pr PullRequest, attempt MergeAttempt) error {
 	if s == nil || s.db == nil {
 		return errMergeStore
@@ -109,8 +162,13 @@ func (s *PostgresStore) completePendingMerge(ctx context.Context, tx *sql.Tx, pr
 	if err := json.Unmarshal(journal, &attempt); err != nil {
 		return PullRequest{}, fmt.Errorf("decode pending merge: %w", err)
 	}
+	if attempt.Method == "" {
+		// Journals written before W3.13 describe a merge commit.
+		attempt.Method = MergeMethodCommit
+	}
 	var snapshot ReviewRequirementSnapshot
 	var access AccessService
+	var methods AllowedMergeMethods
 	if attemptID != "" {
 		if attempt.ID != attemptID {
 			return PullRequest{}, ErrConflict
@@ -122,10 +180,14 @@ func (s *PostgresStore) completePendingMerge(ctx context.Context, tx *sql.Tx, pr
 		if err != nil {
 			return PullRequest{}, err
 		}
+		methods, err = readAllowedMergeMethods(tx.QueryRowContext(ctx, selectAllowedMergeMethods, pr.RepositoryID))
+		if err != nil {
+			return PullRequest{}, err
+		}
 		access = repository.NewService(repository.NewPostgresStore(s.db).WithAccessTransaction(tx)).
 			WithOrganizationAccess(organizations.NewService(organizations.NewPostgresStore(s.db).WithAccessTransaction(tx)))
 	}
-	published, err := publish(access, pr, attempt, snapshot)
+	published, err := publish(access, pr, attempt, snapshot, methods)
 	if err != nil {
 		return PullRequest{}, err
 	}
@@ -143,19 +205,25 @@ func recordMerge(ctx context.Context, tx *sql.Tx, pr PullRequest, attempt MergeA
 	merged, err := readPullRequest(tx.QueryRowContext(ctx, `
 		UPDATE pull_requests
 		SET state = 'merged', merge_commit_oid = $2, merged_at = $3, merged_by = $4,
+		    merge_method = $5, replayed_commit_oids = $6,
 		    pending_merge = NULL, version = version + 1, updated_at = statement_timestamp()
-		WHERE id = $1 RETURNING `+pullRequestReadColumns, pr.ID, attempt.CommitOID, attempt.MergedAt, attempt.ActorID))
+		WHERE id = $1 RETURNING `+pullRequestReadColumns,
+		pr.ID, attempt.CommitOID, attempt.MergedAt, attempt.ActorID, attempt.Method, attempt.ReplayedCommitOIDs))
 	if err != nil {
 		return PullRequest{}, fmt.Errorf("record pull-request merge: %w", err)
+	}
+	detail := map[string]any{
+		"repository_id": pr.RepositoryID, "number": pr.Number, "base_oid": pr.ResolvedBaseOID,
+		"head_oid": pr.ResolvedHeadOID, "merge_commit_oid": attempt.CommitOID, "method": attempt.Method,
+	}
+	if attempt.Method == MergeMethodRebase {
+		detail["replayed_commit_oids"] = attempt.ReplayedCommitOIDs
 	}
 	if err := recordEvent(ctx, tx, audit.Event{
 		Action: audit.ActionPullRequestMerged, ActorID: attempt.ActorID, ActorKind: attempt.ActorKind,
 		ScopeType: audit.ScopePullRequest, ScopeID: pr.ID, SubjectType: audit.SubjectPullRequest, SubjectID: pr.ID,
 		SourceAddress: attempt.Request.SourceAddress, UserAgent: attempt.Request.UserAgent,
-		Detail: map[string]any{
-			"repository_id": pr.RepositoryID, "number": pr.Number, "base_oid": pr.ResolvedBaseOID,
-			"head_oid": pr.ResolvedHeadOID, "merge_commit_oid": attempt.CommitOID,
-		},
+		Detail: detail,
 	}); err != nil {
 		return PullRequest{}, err
 	}

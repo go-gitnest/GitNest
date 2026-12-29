@@ -261,9 +261,9 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 ### Merge (P3)
 
 - [x] Merge commit method — P3
-- [ ] Squash merge method — P3
-- [ ] Rebase merge method — P3
-- [ ] Allowed merge-method configuration per repository — P3
+- [x] Squash merge method — P3
+- [x] Rebase merge method — P3
+- [x] Allowed merge-method configuration per repository — P3
 - [ ] Delete-branch-after-merge option — P3
 - [ ] Mergeability evaluation combining checks, reviews, and conflicts into one explanation — P3
 - [ ] Compare-and-swap ref update that a concurrent push cannot overwrite — P3

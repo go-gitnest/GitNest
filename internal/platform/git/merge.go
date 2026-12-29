@@ -17,6 +17,14 @@ var (
 	ErrRefChanged    = errors.New("a branch ref no longer has the expected object ID")
 )
 
+// MergeConflictError carries the paths reported by Git's merge machinery.
+type MergeConflictError struct {
+	Paths []string
+}
+
+func (e *MergeConflictError) Error() string { return ErrMergeConflict.Error() }
+func (e *MergeConflictError) Unwrap() error { return ErrMergeConflict }
+
 // RefChangedError identifies which expected branch value failed verification.
 type RefChangedError struct {
 	Head bool
@@ -42,57 +50,95 @@ type MergeCommitRequest struct {
 	Message            string
 }
 
-// CreateMergeCommit writes a merged tree and a two-parent commit without
-// updating any ref. The parents are the base followed by the head.
+// CreateMergeCommit writes a two-parent commit without updating any ref.
+// The parents are the base followed by the head.
 func (r *Runner) CreateMergeCommit(ctx context.Context, req MergeCommitRequest) (string, error) {
-	if !mergeObjectID(req.BaseOID) || !mergeObjectID(req.HeadOID) || req.BaseOID == req.HeadOID {
-		return "", ErrInvalidArgument
-	}
+	return r.createMergedTreeCommit(ctx, req, req.BaseOID, req.HeadOID)
+}
+
+// CreateSquashCommit writes the same merged tree with only the base as parent.
+// Both identities, the timestamp and the composed message come from the caller.
+func (r *Runner) CreateSquashCommit(ctx context.Context, req MergeCommitRequest) (string, error) {
+	return r.createMergedTreeCommit(ctx, req, req.BaseOID)
+}
+
+func (r *Runner) createMergedTreeCommit(ctx context.Context, req MergeCommitRequest, parents ...string) (string, error) {
 	if !validCommitIdentity(req.Author) || !validCommitIdentity(req.Committer) ||
 		req.Time.IsZero() || strings.ContainsRune(req.Message, 0) {
 		return "", ErrInvalidArgument
 	}
-	if err := r.checkRepositoryPath(req.RepositoryPath); err != nil {
+	if err := r.prepareMergeObjects(ctx, req); err != nil {
 		return "", err
 	}
-	if req.HeadRepositoryPath != req.RepositoryPath {
-		if err := r.copyMergeHead(ctx, req); err != nil {
-			return "", err
-		}
+	tree, err := r.mergeTree(ctx, req.RepositoryPath, req.BaseOID, req.HeadOID, false)
+	if err != nil {
+		return "", err
 	}
+	return r.writeMergeCommit(ctx, req, tree, req.Time.UTC().Format(time.RFC3339), parents...)
+}
 
+func (r *Runner) prepareMergeObjects(ctx context.Context, req MergeCommitRequest) error {
+	if !mergeObjectID(req.BaseOID) || !mergeObjectID(req.HeadOID) || req.BaseOID == req.HeadOID {
+		return ErrInvalidArgument
+	}
+	if err := r.checkRepositoryPath(req.RepositoryPath); err != nil {
+		return err
+	}
+	if req.HeadRepositoryPath != req.RepositoryPath {
+		return r.copyMergeHead(ctx, req)
+	}
+	return nil
+}
+
+func (r *Runner) mergeTree(ctx context.Context, repositoryPath, baseOID, headOID string, allowUnrelated bool) (string, error) {
+	options := []string{"--write-tree", "--no-messages", "--name-only", "-z"}
+	if allowUnrelated {
+		options = append(options, "--allow-unrelated-histories")
+	}
 	var tree bytes.Buffer
 	result, err := r.run(ctx, Request{
-		Service: "merge-tree", RepositoryPath: req.RepositoryPath,
-		Options:     []string{"--write-tree", "--no-messages"},
-		ServiceArgs: []string{req.BaseOID, req.HeadOID},
+		Service: "merge-tree", RepositoryPath: repositoryPath,
+		Options:     options,
+		ServiceArgs: []string{baseOID, headOID},
 		Environment: map[string]string{"GIT_NO_REPLACE_OBJECTS": "1"},
 		Stdout:      &tree,
 		Limits:      Limits{Timeout: 30 * time.Second, MaxCapturedBytes: 1 << 20},
 	}, true)
+	treeOID, paths, terminated := strings.Cut(tree.String(), "\x00")
 	if result.ExitCode == 1 && !result.TimedOut && !result.Cancelled {
-		return "", ErrMergeConflict
+		conflict := &MergeConflictError{}
+		if paths != "" && strings.HasSuffix(paths, "\x00") && !errors.Is(err, ErrOutputLimit) {
+			conflict.Paths = strings.Split(strings.TrimSuffix(paths, "\x00"), "\x00")
+		}
+		return "", conflict
 	}
 	if err != nil {
 		return "", fmt.Errorf("compute merge tree: %w", err)
 	}
-	treeOID := strings.TrimSpace(tree.String())
-	if !mergeObjectID(treeOID) {
+	if !terminated || paths != "" || !mergeObjectID(treeOID) {
 		return "", errors.New("Git returned an invalid merge tree ID")
 	}
 
+	return treeOID, nil
+}
+
+func (r *Runner) writeMergeCommit(ctx context.Context, req MergeCommitRequest, treeOID, authorDate string, parents ...string) (string, error) {
+	options := []string{"--no-gpg-sign", treeOID}
+	for _, parent := range parents {
+		options = append(options, "-p", parent)
+	}
 	var commit bytes.Buffer
-	date := req.Time.UTC().Format(time.RFC3339)
-	_, err = r.run(ctx, Request{
+	_, err := r.run(ctx, Request{
 		Service: "commit-tree", RepositoryPath: req.RepositoryPath,
-		Options: []string{"--no-gpg-sign", treeOID, "-p", req.BaseOID, "-p", req.HeadOID},
+		Options: options,
 		// The parent flags are server-selected. The message travels on stdin.
 		Stdin:  strings.NewReader(req.Message),
 		Stdout: &commit,
 		Environment: map[string]string{
 			"GIT_AUTHOR_NAME": req.Author.Name, "GIT_AUTHOR_EMAIL": req.Author.Email,
 			"GIT_COMMITTER_NAME": req.Committer.Name, "GIT_COMMITTER_EMAIL": req.Committer.Email,
-			"GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date, "GIT_NO_REPLACE_OBJECTS": "1",
+			"GIT_AUTHOR_DATE": authorDate, "GIT_COMMITTER_DATE": req.Time.UTC().Format(time.RFC3339),
+			"GIT_NO_REPLACE_OBJECTS": "1",
 		},
 		Limits: Limits{Timeout: 10 * time.Second, MaxCapturedBytes: 128},
 	}, true)
