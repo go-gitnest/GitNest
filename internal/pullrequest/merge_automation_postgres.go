@@ -22,8 +22,8 @@ const scheduledMergeColumns = `
 const scheduledMergeQueueSelect = `
 	SELECT q.id AS key_id, TRUE AS is_queue, q.pull_request_id,
 	       q.repository_id, r.storage_id, pr.number,
-	       COALESCE(q.requested_by::text, ''), COALESCE(u.username, ''),
-	       COALESCE(u.email, ''), COALESCE(u.is_admin, FALSE),
+	       COALESCE(q.requested_by::text, '') AS requested_by, COALESCE(u.username, '') AS username,
+	       COALESCE(u.email, '') AS email, COALESCE(u.is_admin, FALSE) AS is_admin,
 	       q.method, q.base_ref, q.base_oid, FALSE AS disabled,
 	       q.position AS sort_position, q.created_at AS sort_created_at
 	FROM merge_queue_entries q
@@ -34,8 +34,8 @@ const scheduledMergeQueueSelect = `
 const scheduledMergeAutoSelect = `
 	SELECT a.id AS key_id, FALSE AS is_queue, a.pull_request_id,
 	       pr.repository_id, r.storage_id, pr.number,
-	       COALESCE(a.requested_by::text, ''), COALESCE(u.username, ''),
-	       COALESCE(u.email, ''), COALESCE(u.is_admin, FALSE),
+	       COALESCE(a.requested_by::text, '') AS requested_by, COALESCE(u.username, '') AS username,
+	       COALESCE(u.email, '') AS email, COALESCE(u.is_admin, FALSE) AS is_admin,
 	       a.method, '' AS base_ref, '' AS base_oid, NOT a.is_enabled AS disabled,
 	       0 AS sort_position, a.created_at AS sort_created_at
 	FROM auto_merge_requests a
