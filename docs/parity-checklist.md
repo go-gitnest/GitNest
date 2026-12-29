@@ -250,8 +250,8 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [x] Aggregate review state derived from current reviews — P3
 - [x] Outdated comment marking after a new push — P3
 - [x] Suggested changes parsed, validated, and marked stale when anchors move — P3
-- [ ] Minimum approving reviewer count per repository — P3
-- [ ] Requirement that the author's own approval does not count — P3
+- [x] Minimum approving reviewer count per repository — P3
+- [x] Requirement that the author's own approval does not count — P3
 - [ ] Required review from CODEOWNERS — P8
 - [ ] Dismissal of stale approvals on push with a recorded reason — P3
 - [ ] Re-request review from dismissed reviewers — P3
