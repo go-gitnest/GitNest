@@ -146,7 +146,23 @@ func (a *App) Run(ctx context.Context) error {
 		return repository.NewService(repositoryStore.WithAccessTransaction(tx)).
 			WithOrganizationAccess(organizations.NewService(organizationStore.WithAccessTransaction(tx)))
 	})
-	api.RegisterCheckRuns(mux, accounts, owners, repositories, pullrequest.NewLifecycleService(repositories, pullrequest.NewPostgresStore(db.DB).WithNotifications(inbox), nil).WithReferences(refs))
+	// The pull-request surface (W3.19). One store and one comparison
+	// service feed the lifecycle, diff, and merge services, so a create, a
+	// files page, and a merge all read the same recorded comparison. The
+	// merge-automation and mergeability workers that drain the durable
+	// jobs these endpoints create run in the worker process; see
+	// RunWorker.
+	pullRequestStore := pullrequest.NewPostgresStore(db.DB).WithNotifications(inbox)
+	comparison := pullrequest.NewComparisonService(repositories, runner, layout)
+	pullRequests := pullrequest.NewLifecycleService(repositories, pullRequestStore, comparison).
+		WithReferences(refs)
+	api.RegisterCheckRuns(mux, accounts, owners, repositories, pullRequests)
+	api.RegisterPullRequests(mux, accounts, owners, repositories, api.PullRequestServices{
+		Lifecycle:  pullRequests,
+		Comparison: comparison,
+		Diff:       pullrequest.NewDiffService(repositories, pullRequestStore, runner, layout),
+		Merge:      pullrequest.NewMergeService(repositories, pullRequestStore, runner, layout),
+	})
 	api.RegisterSettings(mux, accounts, owners, repositories)
 	api.RegisterTransfers(mux, accounts, owners, repositories)
 	api.RegisterOrganizations(mux, accounts, owners, organizationService, repositories)

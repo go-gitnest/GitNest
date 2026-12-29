@@ -102,6 +102,12 @@ type MergeInput struct {
 	RepositoryID string
 	Number       int64
 	Method       MergeMethod
+	// ExpectedHeadOID, when set, pins the merge to the head the caller
+	// reviewed: a pull request whose recorded head has moved since is
+	// refused with ErrHeadRefMoved instead of merging code nobody named.
+	// It is the explicit-head half of the merge endpoints' non-idempotency
+	// contract; the API requires it.
+	ExpectedHeadOID string
 	// Author and Committer are resolved from recorded identities. Merge and
 	// squash use both. Rebase keeps each source author and uses Committer.
 	// Actor authorizes the merge and supplies the merged-by and audit records.
@@ -127,6 +133,9 @@ func (s *MergeService) merge(ctx context.Context, input MergeInput, scheduled *s
 	}
 	if err := pr.Mergeable(); err != nil {
 		return PullRequest{}, err
+	}
+	if input.ExpectedHeadOID != "" && input.ExpectedHeadOID != pr.ResolvedHeadOID {
+		return PullRequest{}, ErrHeadRefMoved
 	}
 	head, err := requireMergeHeadRead(ctx, s.access, input.Actor, base, pr.HeadRepositoryID)
 	if err != nil {

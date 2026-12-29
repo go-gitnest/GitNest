@@ -26,7 +26,12 @@ type ScheduleMergeInput struct {
 	RepositoryID string
 	Number       int64
 	Method       MergeMethod
-	Request      audit.RequestContext
+	// ExpectedHeadOID, when set, pins the scheduling decision to the head
+	// the caller reviewed, on the same terms as MergeInput. The pending
+	// action itself still evaluates the pull request's head when the
+	// worker reaches it.
+	ExpectedHeadOID string
+	Request         audit.RequestContext
 }
 
 // DisableAutoMergeInput cancels a pull request's auto-merge intent.
@@ -167,6 +172,9 @@ func (s *MergeService) scheduleMerge(ctx context.Context, input ScheduleMergeInp
 	}
 	if err := pr.Mergeable(); err != nil {
 		return scheduledMerge{}, err
+	}
+	if input.ExpectedHeadOID != "" && input.ExpectedHeadOID != pr.ResolvedHeadOID {
+		return scheduledMerge{}, ErrHeadRefMoved
 	}
 	if _, err := requireMergeHeadRead(ctx, s.access, input.Actor, base, pr.HeadRepositoryID); err != nil {
 		return scheduledMerge{}, err
