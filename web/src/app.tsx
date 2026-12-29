@@ -43,32 +43,32 @@ export function App({ boot }: AppProps): ReactElement {
     <div className="app">
       <header className="app-header">
         <h1>{account ? t('app.signed_in_as', account) : t('app.name')}</h1>
-        <label className="theme-picker">
-          {t('app.theme.label')}
-          <select
-            value={theme}
-            onChange={(event) => chooseTheme(event.target.value as ThemeName)}
-          >
-            {THEMES.map((name) => (
-              <option key={name} value={name}>
-                {t(`app.theme.${name.replace('-', '_')}`)}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="app-header-actions">
+          <label className="theme-picker">
+            {t('app.theme.label')}
+            <select
+              value={theme}
+              onChange={(event) => chooseTheme(event.target.value as ThemeName)}
+            >
+              {THEMES.map((name) => (
+                <option key={name} value={name}>
+                  {t(`app.theme.${name.replace('-', '_')}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {account && boot.area !== 'diff' ? (
+            <button type="button" onClick={signedOut}>
+              {t('app.sign_out')}
+            </button>
+          ) : null}
+        </div>
       </header>
 
       {boot.area === 'create' ? (
         <>
           {account ? null : <SignIn t={t} onSignedIn={signedIn} />}
           <CreateRepository t={t} signedIn={account !== undefined} {...(account ? { account } : {})} />
-          {account ? (
-            <p>
-              <button type="button" onClick={signedOut}>
-                {t('app.sign_out')}
-              </button>
-            </p>
-          ) : null}
         </>
       ) : null}
 
@@ -82,13 +82,6 @@ export function App({ boot }: AppProps): ReactElement {
             repo={boot.repo ?? ''}
             confirmationWord={boot.confirmation_word ?? ''}
           />
-          {account ? (
-            <p>
-              <button type="button" onClick={signedOut}>
-                {t('app.sign_out')}
-              </button>
-            </p>
-          ) : null}
         </>
       ) : null}
       {boot.area === 'diff' ? (

@@ -62,7 +62,7 @@ export function SignIn({ t, onSignedIn }: SignInProps): ReactElement {
   }
 
   return (
-    <form onSubmit={submit} aria-describedby={error ? errorId : undefined} noValidate>
+    <form className="signin-form" onSubmit={submit} aria-describedby={error ? errorId : undefined} noValidate>
       <h2>{t('app.signin.title')}</h2>
 
       {error ? (
@@ -97,7 +97,7 @@ export function SignIn({ t, onSignedIn }: SignInProps): ReactElement {
         />
       </p>
 
-      <p>
+      <p className="form-actions">
         <button type="submit" disabled={busy} aria-busy={busy}>
           {busy ? t('app.signin.working') : t('app.signin.submit')}
         </button>

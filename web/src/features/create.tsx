@@ -84,7 +84,7 @@ export function CreateRepository({ t, signedIn, account }: CreateProps): ReactEl
   return (
     <section>
       <h2>{t('app.create.title')}</h2>
-      {account ? <p>{t('app.signed_in_as', account)}</p> : null}
+      {account ? <p className="hint form-owner">{t('app.signed_in_as', account)}</p> : null}
 
       {error ? (
         <div id={errorId} ref={errorRef} role="alert" tabIndex={-1} className="error-summary">
@@ -158,7 +158,7 @@ export function CreateRepository({ t, signedIn, account }: CreateProps): ReactEl
           </p>
         </fieldset>
 
-        <p>
+        <p className="form-actions">
           <button type="submit" disabled={busy} aria-busy={busy}>
             {busy ? t('app.create.working') : t('app.create.submit')}
           </button>
