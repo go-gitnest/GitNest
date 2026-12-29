@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -160,5 +159,7 @@ func writeNotificationError(w http.ResponseWriter, err error) {
 
 func writeNotificationJSON(w http.ResponseWriter, body any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_ = json.NewEncoder(w).Encode(body)
+	if encoded, err := EncodeJSON(body); err == nil {
+		_, _ = w.Write(encoded)
+	}
 }

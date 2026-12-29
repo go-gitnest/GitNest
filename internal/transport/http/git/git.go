@@ -40,9 +40,11 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/go-gitnest/GitNest/internal/identity"
 	platformgit "github.com/go-gitnest/GitNest/internal/platform/git"
+	"github.com/go-gitnest/GitNest/internal/platform/ratelimit"
 	"github.com/go-gitnest/GitNest/internal/platform/storage"
 	"github.com/go-gitnest/GitNest/internal/repository"
 )
@@ -153,7 +155,8 @@ type Handler struct {
 	lfsOptions storage.LFSOptions
 	// log receives the operator-facing notice of an inconsistency or of a push
 	// outcome.
-	log func(message string, attributes ...any)
+	log         func(message string, attributes ...any)
+	rateLimiter *ratelimit.Service
 }
 
 // NewHandler returns a handler wired to the runner, the storage layout, the two
@@ -220,6 +223,12 @@ func (h *Handler) WithPublicURL(baseURL string) *Handler {
 	return h
 }
 
+// WithRateLimiter connects Git to the shared API credential budget.
+func (h *Handler) WithRateLimiter(service *ratelimit.Service) *Handler {
+	h.rateLimiter = service
+	return h
+}
+
 // WithLFSOptions replaces the LFS bounds.
 //
 // docs/architecture/performance.md gives the object cap as the setting
@@ -240,13 +249,37 @@ func (h *Handler) WithLFSOptions(options storage.LFSOptions) *Handler {
 
 // Register adds the Git transport routes to mux.
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /{owner}/{repo}/"+infoRefsPath, h.infoRefs)
-	mux.HandleFunc("POST /{owner}/{repo}/"+uploadPackPath, h.uploadPack)
-	mux.HandleFunc("POST /{owner}/{repo}/"+receivePackPath, h.receivePack)
+	mux.HandleFunc("GET /{owner}/{repo}/"+infoRefsPath, h.rateLimited(h.infoRefs))
+	mux.HandleFunc("POST /{owner}/{repo}/"+uploadPackPath, h.rateLimited(h.uploadPack))
+	mux.HandleFunc("POST /{owner}/{repo}/"+receivePackPath, h.rateLimited(h.receivePack))
 	// Git LFS shares this handler's authorization path and storage layout, so it is
 	// registered here rather than by a second handler that would be a second place
 	// for an access decision to be made.
 	h.registerLFS(mux)
+}
+
+func (h *Handler) rateLimited(handler http.HandlerFunc) http.HandlerFunc {
+	if h.rateLimiter == nil {
+		return handler
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		credential, _ := bearerCredential(r.Header.Get("Authorization"))
+		class := ratelimit.Unauthenticated
+		if !h.authenticator.Principal(r).IsAnonymous() {
+			class = ratelimit.Authenticated
+		}
+		decision, err := h.rateLimiter.Check(r.Context(), credential, ratelimit.RequestSource(r), class)
+		if err != nil {
+			writeProtocolError(w, http.StatusServiceUnavailable, "rate limiting is temporarily unavailable")
+			return
+		}
+		decision.ApplyHeaders(w.Header(), time.Now().UTC())
+		if !decision.Allowed {
+			writeProtocolError(w, http.StatusForbidden, "rate limit exceeded")
+			return
+		}
+		handler(w, r)
+	}
 }
 
 // infoRefs answers the ref advertisement that begins every clone, fetch, and

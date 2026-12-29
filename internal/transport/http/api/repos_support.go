@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -123,7 +122,9 @@ func writeAPIJSON(w http.ResponseWriter, status int, public bool, body any) {
 	// not reuse it across viewers.
 	w.Header().Set("Vary", "Accept, Accept-Encoding, Authorization")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	if encoded, err := EncodeJSON(body); err == nil {
+		_, _ = w.Write(encoded)
+	}
 }
 
 // writeAPINotFound sends the single not-found response every unavailable

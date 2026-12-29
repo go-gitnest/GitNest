@@ -202,7 +202,19 @@ func issueRoutes(mux *http.ServeMux, accounts AccountService, owners RepositoryO
 		// The answer depends on the caller's access, so a shared cache must not hold it across
 		// viewers. A public repository's payload would be safe to share, but the repository's
 		// visibility is a second fact to get right and the caching gain is not worth the risk.
-		writeAPIJSON(w, http.StatusOK, false, items)
+		latest := time.Time{}
+		for _, issue := range found.Issues {
+			if issue.UpdatedAt.After(latest) {
+				latest = issue.UpdatedAt
+			}
+		}
+		if latest.IsZero() {
+			writeAPIJSON(w, http.StatusOK, false, items)
+			return
+		}
+		if err := WriteConditionalJSON(w, r, http.StatusOK, latest, items); err != nil {
+			writeDomainError(w, err)
+		}
 	})
 
 	mux.HandleFunc("POST /api/v1/repos/{owner}/{repo}/issues", func(w http.ResponseWriter, r *http.Request) {
@@ -263,7 +275,9 @@ func issueRoutes(mux *http.ServeMux, accounts AccountService, owners RepositoryO
 			writeDomainError(w, err)
 			return
 		}
-		writeAPIJSON(w, http.StatusOK, false, newIssueResponse(issue))
+		if err := WriteConditionalJSON(w, r, http.StatusOK, issue.UpdatedAt, newIssueResponse(issue)); err != nil {
+			writeDomainError(w, err)
+		}
 	})
 
 	mux.HandleFunc("GET /api/v1/repos/{owner}/{repo}/issues/{number}/timeline", func(w http.ResponseWriter, r *http.Request) {
@@ -311,6 +325,22 @@ func issueRoutes(mux *http.ServeMux, accounts AccountService, owners RepositoryO
 		var patch issuePatch
 		if !decodeJSONBody(w, r, &patch) {
 			return
+		}
+		if ifMatch := r.Header.Get("If-Match"); ifMatch != "" {
+			current, err := service.Get(r.Context(), issues.GetInput{Actor: principal, RepositoryID: row.ID, Number: number})
+			if err != nil {
+				writeDomainError(w, err)
+				return
+			}
+			currentTag, err := StrongETag(current.UpdatedAt, newIssueResponse(current))
+			if err != nil {
+				writeDomainError(w, err)
+				return
+			}
+			if err := CheckIfMatch(ifMatch, currentTag); err != nil {
+				WriteAPIError(w, http.StatusPreconditionFailed, "the resource has changed since it was read")
+				return
+			}
 		}
 		updated, ok := applyIssuePatch(w, r, service, row.ID, principal, number, patch)
 		if !ok {
