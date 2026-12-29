@@ -38,6 +38,19 @@ describe('reading the boot payload', () => {
     expect(() => readBoot(doc)).toThrow(/missing/)
   })
 
+  it('carries the bounded diff for the diff area', () => {
+    const diff = { files: [], fileCount: 0, additions: 0, deletions: 0, totalBytes: 0, truncated: true, timedOut: false, truncationReason: 'file_count' }
+    const doc = documentWith(JSON.stringify({ locale: 'en-US', area: 'diff', messages: {}, diff }))
+    const payload = readBoot(doc)
+    expect(payload.area).toBe('diff')
+    expect(payload.diff).toEqual(diff)
+  })
+
+  it('throws on a malformed diff rather than rendering a partial one', () => {
+    const doc = documentWith(JSON.stringify({ locale: 'en-US', area: 'diff', messages: {}, diff: { files: 'nope' } }))
+    expect(() => readBoot(doc)).toThrow(/diff is malformed/)
+  })
+
   it('throws on a malformed payload', () => {
     expect(() => readBoot(documentWith('not json'))).toThrow()
   })
