@@ -11,7 +11,9 @@ var _ ReviewThreadStore = (*PostgresStore)(nil)
 
 const reviewThreadReadColumns = `review_threads.id, review_threads.pull_request_id,
 	review_threads.file_path, review_threads.side, review_threads.line, review_threads.head_oid,
-	review_threads.created_at, review_threads.resolved_at, COALESCE(review_threads.resolved_by::text, '')`
+	review_threads.anchor_fingerprint,
+	review_threads.created_at, review_threads.resolved_at, COALESCE(review_threads.resolved_by::text, ''),
+	COALESCE(review_threads.diff_version_id::text, ''), review_threads.outdated`
 
 const reviewCommentReadColumns = `review_comments.id, review_comments.thread_id,
 	COALESCE(review_comments.author_id::text, ''), review_comments.body, review_comments.created_at,
@@ -20,7 +22,9 @@ const reviewCommentReadColumns = `review_comments.id, review_comments.thread_id,
 
 func reviewThreadFields(thread *ReviewThread) []any {
 	return []any{&thread.ID, &thread.PullRequestID, &thread.Anchor.FilePath, &thread.Anchor.Side,
-		&thread.Anchor.Line, &thread.Anchor.HeadOID, &thread.CreatedAt, &thread.ResolvedAt, &thread.ResolvedBy}
+		&thread.Anchor.Line, &thread.Anchor.HeadOID, &thread.AnchorFingerprint,
+		&thread.CreatedAt, &thread.ResolvedAt, &thread.ResolvedBy,
+		&thread.DiffVersionID, &thread.Outdated}
 }
 
 func reviewCommentFields(comment *ReviewComment) []any {
@@ -48,11 +52,12 @@ func (s *PostgresStore) CreateReviewThread(ctx context.Context, input StoreCreat
 
 	// Keep the PR snapshot stable until the anchor and its first comment commit.
 	var (
-		version int
-		headOID string
+		version       int
+		headOID       string
+		diffVersionID string
 	)
-	if err := tx.QueryRowContext(ctx, `SELECT version, resolved_head_oid FROM pull_requests WHERE id = $1 FOR SHARE`,
-		input.PullRequestID).Scan(&version, &headOID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT version, resolved_head_oid, COALESCE(current_diff_version_id::text, '')
+		FROM pull_requests WHERE id = $1 FOR SHARE`, input.PullRequestID).Scan(&version, &headOID, &diffVersionID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ReviewThread{}, ErrNotFound
 		}
@@ -61,13 +66,21 @@ func (s *PostgresStore) CreateReviewThread(ctx context.Context, input StoreCreat
 	if version != input.ExpectedVersion || headOID != input.Anchor.HeadOID {
 		return ReviewThread{}, ErrConflict
 	}
+	if input.DiffVersionID != "" && input.DiffVersionID != diffVersionID {
+		return ReviewThread{}, ErrConflict
+	}
 	var thread ReviewThread
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO review_threads (id, pull_request_id, file_path, side, line, head_oid)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+reviewThreadReadColumns,
+		INSERT INTO review_threads (id, pull_request_id, file_path, side, line, head_oid, anchor_fingerprint, diff_version_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, '')::uuid) RETURNING `+reviewThreadReadColumns,
 		input.ThreadID, input.PullRequestID, input.Anchor.FilePath, string(input.Anchor.Side), input.Anchor.Line,
-		input.Anchor.HeadOID).Scan(reviewThreadFields(&thread)...); err != nil {
+		input.Anchor.HeadOID, input.AnchorFingerprint, diffVersionID).Scan(reviewThreadFields(&thread)...); err != nil {
 		return ReviewThread{}, fmt.Errorf("insert review thread: %w", err)
+	}
+	if thread.DiffVersionID != "" {
+		if err := loadDiffVersion(ctx, tx, &thread.DiffVersionID, &thread.DiffVersion); err != nil {
+			return ReviewThread{}, err
+		}
 	}
 	comment, err := readReviewComment(tx.QueryRowContext(ctx, `
 		INSERT INTO review_comments (id, thread_id, author_id, body)
@@ -76,6 +89,7 @@ func (s *PostgresStore) CreateReviewThread(ctx context.Context, input StoreCreat
 	if err != nil {
 		return ReviewThread{}, fmt.Errorf("insert first review comment: %w", err)
 	}
+	comment.DiffVersionID, comment.DiffVersion, comment.Outdated = thread.DiffVersionID, thread.DiffVersion, thread.Outdated
 	thread.Comments = []ReviewComment{comment}
 	if err := tx.Commit(); err != nil {
 		return ReviewThread{}, fmt.Errorf("commit review thread creation: %w", err)
@@ -118,6 +132,21 @@ func (s *PostgresStore) ListReviewThreads(ctx context.Context, pullRequestID str
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list review threads: %w", err)
 	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close review threads: %w", err)
+	}
+	for index := range threads {
+		if threads[index].DiffVersionID != "" {
+			if err := loadDiffVersion(ctx, s.db, &threads[index].DiffVersionID, &threads[index].DiffVersion); err != nil {
+				return nil, err
+			}
+		}
+		for comment := range threads[index].Comments {
+			threads[index].Comments[comment].DiffVersionID = threads[index].DiffVersionID
+			threads[index].Comments[comment].DiffVersion = threads[index].DiffVersion
+			threads[index].Comments[comment].Outdated = threads[index].Outdated
+		}
+	}
 	return threads, nil
 }
 
@@ -147,6 +176,9 @@ func (s *PostgresStore) CreateReviewReply(ctx context.Context, pullRequestID str
 	if err != nil {
 		return ReviewComment{}, fmt.Errorf("insert review thread reply: %w", err)
 	}
+	if err := loadReviewCommentContext(ctx, tx, &created); err != nil {
+		return ReviewComment{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return ReviewComment{}, fmt.Errorf("commit review thread reply: %w", err)
 	}
@@ -165,6 +197,9 @@ func (s *PostgresStore) GetReviewComment(ctx context.Context, pullRequestID, com
 	}
 	if err != nil {
 		return ReviewComment{}, fmt.Errorf("read review comment: %w", err)
+	}
+	if err := loadReviewCommentContext(ctx, s.db, &comment); err != nil {
+		return ReviewComment{}, err
 	}
 	return comment, nil
 }
@@ -186,7 +221,33 @@ func (s *PostgresStore) EditReviewComment(ctx context.Context, input StoreEditRe
 	if err != nil {
 		return ReviewComment{}, fmt.Errorf("edit review comment: %w", err)
 	}
+	if err := loadReviewCommentContext(ctx, s.db, &updated); err != nil {
+		return ReviewComment{}, err
+	}
 	return updated, nil
+}
+
+func loadReviewCommentContext(ctx context.Context, queryer diffVersionQueryer, comment *ReviewComment) error {
+	if comment == nil || comment.ThreadID == "" {
+		return nil
+	}
+	var (
+		diffVersionID string
+		outdated      bool
+	)
+	if err := queryer.QueryRowContext(ctx, `
+		SELECT COALESCE(diff_version_id::text, ''), outdated
+		FROM review_threads WHERE id = $1`, comment.ThreadID).Scan(&diffVersionID, &outdated); err != nil {
+		return fmt.Errorf("read review comment diff context: %w", err)
+	}
+	comment.DiffVersionID = diffVersionID
+	comment.Outdated = outdated
+	if diffVersionID != "" {
+		if err := loadDiffVersion(ctx, queryer, &comment.DiffVersionID, &comment.DiffVersion); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *PostgresStore) DeleteReviewComment(ctx context.Context, input StoreDeleteReviewComment) error {

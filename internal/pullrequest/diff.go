@@ -36,8 +36,16 @@ func NewDiffService(access AccessService, store DiffStore, runner PagedDiffRunne
 
 // DiffRevision identifies the stored base-to-head comparison used for the page.
 type DiffRevision struct {
-	BaseOID string `json:"base_oid"`
-	HeadOID string `json:"head_oid"`
+	ID               string `json:"id,omitempty"`
+	BaseOID          string `json:"base_oid"`
+	HeadOID          string `json:"head_oid"`
+	PatchFingerprint string `json:"patch_fingerprint,omitempty"`
+}
+
+func (revision DiffRevision) matches(expected DiffRevision) bool {
+	return revision.BaseOID == expected.BaseOID && revision.HeadOID == expected.HeadOID &&
+		(expected.ID == "" || revision.ID == expected.ID) &&
+		(expected.PatchFingerprint == "" || revision.PatchFingerprint == expected.PatchFingerprint)
 }
 
 // DiffCursor resumes at Offset in the changed-file order for Revision.
@@ -48,6 +56,8 @@ type DiffCursor struct {
 
 type DiffPageInput struct {
 	GetInput
+	// VersionID selects a historical snapshot when supplied.
+	VersionID string
 	// After is nil for the first page. A continuation uses the previous page's Next.
 	After *DiffCursor
 	// Limit may request a smaller page than the Git diff file cap.
@@ -56,6 +66,8 @@ type DiffPageInput struct {
 
 type DiffFileInput struct {
 	GetInput
+	// VersionID selects the snapshot that contains the original file patch.
+	VersionID string
 	// Path is the file's Path in the diff, including the destination for a rename.
 	Path string
 	// Revision, when supplied, rejects a file request for a superseded comparison.
@@ -84,12 +96,12 @@ type DiffPage struct {
 
 // Page returns a window of file metadata and the patches that fit inline.
 func (s *DiffService) Page(ctx context.Context, input DiffPageInput) (DiffPage, error) {
-	request, revision, err := s.authorizedRequest(ctx, input.GetInput)
+	request, revision, err := s.authorizedRequest(ctx, input.GetInput, input.VersionID)
 	if err != nil {
 		return DiffPage{}, err
 	}
 	if input.After != nil {
-		if input.After.Revision != revision {
+		if !revision.matches(input.After.Revision) {
 			return DiffPage{}, ErrConflict
 		}
 		if input.After.Offset < 1 {
@@ -120,18 +132,18 @@ func (s *DiffService) Page(ctx context.Context, input DiffPageInput) (DiffPage, 
 // File returns a single changed file using the same metadata as Page. It can
 // load paths outside the first page and patches deferred by the inline limit.
 func (s *DiffService) File(ctx context.Context, input DiffFileInput) (platformgit.DiffFile, error) {
-	request, revision, err := s.authorizedRequest(ctx, input.GetInput)
+	request, revision, err := s.authorizedRequest(ctx, input.GetInput, input.VersionID)
 	if err != nil {
 		return platformgit.DiffFile{}, err
 	}
-	if input.Revision != nil && *input.Revision != revision {
+	if input.Revision != nil && !revision.matches(*input.Revision) {
 		return platformgit.DiffFile{}, ErrConflict
 	}
 	file, err := s.runner.DiffFile(ctx, request, input.Path)
 	return file, diffReadError(err)
 }
 
-func (s *DiffService) authorizedRequest(ctx context.Context, input GetInput) (platformgit.DiffRequest, DiffRevision, error) {
+func (s *DiffService) authorizedRequest(ctx context.Context, input GetInput, versionID string) (platformgit.DiffRequest, DiffRevision, error) {
 	if s == nil || s.access == nil || s.store == nil || s.layout == nil || s.runner == nil {
 		return platformgit.DiffRequest{}, DiffRevision{}, ErrComparisonUnavailable
 	}
@@ -158,7 +170,20 @@ func (s *DiffService) authorizedRequest(ctx context.Context, input GetInput) (pl
 	if err != nil {
 		return platformgit.DiffRequest{}, DiffRevision{}, ErrComparisonUnavailable
 	}
-	revision := DiffRevision{BaseOID: pr.ResolvedBaseOID, HeadOID: pr.ResolvedHeadOID}
+	revision := DiffRevision{ID: pr.DiffVersionID, BaseOID: pr.ResolvedBaseOID, HeadOID: pr.ResolvedHeadOID,
+		PatchFingerprint: pr.CurrentDiffVersion.PatchFingerprint}
+	if versionID != "" && versionID != pr.DiffVersionID {
+		store, ok := s.store.(DiffVersionStore)
+		if !ok {
+			return platformgit.DiffRequest{}, DiffRevision{}, ErrNotFound
+		}
+		version, err := diffVersionForPullRequest(ctx, store, pr.ID, versionID)
+		if err != nil {
+			return platformgit.DiffRequest{}, DiffRevision{}, err
+		}
+		revision = DiffRevision{ID: version.ID, BaseOID: version.BaseOID, HeadOID: version.HeadOID,
+			PatchFingerprint: version.PatchFingerprint}
+	}
 	if !validObjectID(revision.BaseOID) || !validObjectID(revision.HeadOID) {
 		return platformgit.DiffRequest{}, DiffRevision{}, ErrComparisonUnavailable
 	}

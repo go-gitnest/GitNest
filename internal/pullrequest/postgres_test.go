@@ -9,11 +9,20 @@ import (
 	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/go-gitnest/GitNest/internal/identity"
 	"github.com/go-gitnest/GitNest/internal/issues"
+	platformgit "github.com/go-gitnest/GitNest/internal/platform/git"
 	"github.com/go-gitnest/GitNest/internal/platform/postgrestest"
 	"github.com/go-gitnest/GitNest/internal/pullrequest"
 	"github.com/go-gitnest/GitNest/internal/repository"
 	"github.com/google/uuid"
 )
+
+type diffVersionComparison struct {
+	snapshot pullrequest.Comparison
+}
+
+func (c *diffVersionComparison) Compare(context.Context, pullrequest.CompareInput) (pullrequest.Comparison, error) {
+	return c.snapshot, nil
+}
 
 func TestPostgresStoreLifecycleAndSharedNumbering(t *testing.T) {
 	schema := postgrestest.NewSchema(t)
@@ -49,15 +58,19 @@ func TestPostgresStoreLifecycleAndSharedNumbering(t *testing.T) {
 	}
 
 	store := pullrequest.NewPostgresStore(schema.Client.DB)
+	comparison := &diffVersionComparison{snapshot: pullrequest.Comparison{
+		BaseRepositoryID: repo.ID, HeadRepositoryID: headRepo.ID, BaseRef: "main", HeadRef: "feature",
+		BaseOID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", HeadOID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		MergeBaseOID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Files: []platformgit.DiffFile{{Path: "file.go", OldPath: "file.go",
+			Patch: "@@ -1,2 +1,2 @@\n-base line\n+reviewed line\n unchanged\n"}},
+	}}
+	lifecycle := pullrequest.NewLifecycleService(repositories, store, comparison)
 	prID := uuid.NewString()
 	pr, err := store.Create(ctx, pullrequest.StoreCreate{
 		ID: prID, RepositoryID: repo.ID, AuthorID: owner.ID, Title: "first",
-		Comparison: pullrequest.Comparison{
-			BaseRepositoryID: repo.ID, HeadRepositoryID: headRepo.ID, BaseRef: "main", HeadRef: "feature",
-			BaseOID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", HeadOID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-			MergeBaseOID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-		},
-		Draft: true,
+		Comparison: comparison.snapshot,
+		Draft:      true,
 		Event: audit.Event{
 			Action: audit.ActionPullRequestOpened, ActorID: owner.ID, ActorKind: audit.ActorUser,
 			ScopeType: audit.ScopePullRequest, ScopeID: prID,
@@ -72,6 +85,65 @@ func TestPostgresStoreLifecycleAndSharedNumbering(t *testing.T) {
 	}
 	if pr.BaseRepositoryID != repo.ID || pr.HeadRepositoryID != headRepo.ID {
 		t.Fatalf("created pull request repositories = %s, %s, want %s, %s", pr.BaseRepositoryID, pr.HeadRepositoryID, repo.ID, headRepo.ID)
+	}
+	versions, err := store.ListDiffVersions(ctx, pr.ID)
+	if err != nil || len(versions) != 1 || versions[0].BaseOID != pr.ResolvedBaseOID ||
+		versions[0].HeadOID != pr.ResolvedHeadOID || versions[0].PatchFingerprint == "" ||
+		pr.CurrentDiffVersion.ID != versions[0].ID {
+		t.Fatalf("created diff versions = %+v, pull request version = %+v, error = %v", versions, pr.CurrentDiffVersion, err)
+	}
+	anchors := []pullrequest.ReviewAnchor{
+		{FilePath: "file.go", Side: pullrequest.DiffSideRight, Line: 1, HeadOID: pr.ResolvedHeadOID},
+		{FilePath: "file.go", Side: pullrequest.DiffSideRight, Line: 2, HeadOID: pr.ResolvedHeadOID},
+	}
+	createdThreads := make(map[string]pullrequest.ReviewThread)
+	for _, anchor := range anchors {
+		thread, err := lifecycle.CreateReviewThread(ctx, pullrequest.CreateReviewThreadInput{
+			Actor: actor, RepositoryID: repo.ID, Number: pr.Number, DiffVersionID: pr.DiffVersionID,
+			Anchor: anchor, Body: "review comment",
+		})
+		if err != nil || thread.AnchorFingerprint == "" || thread.DiffVersionID != pr.DiffVersionID {
+			t.Fatalf("created thread at line %d = %+v, %v", anchor.Line, thread, err)
+		}
+		createdThreads[thread.ID] = thread
+	}
+	comparison.snapshot.HeadOID = "cccccccccccccccccccccccccccccccccccccccc"
+	comparison.snapshot.Files = []platformgit.DiffFile{{Path: "file.go", OldPath: "file.go",
+		Patch: "@@ -1,2 +1,2 @@\n-base line\n+replacement line\n unchanged\n"}}
+	updated, err := lifecycle.RefreshComparison(ctx, pullrequest.RefreshComparisonInput{
+		Actor: actor, RepositoryID: repo.ID, Number: pr.Number,
+	})
+	if err != nil {
+		t.Fatalf("record changed comparison: %v", err)
+	}
+	versions, err = store.ListDiffVersions(ctx, pr.ID)
+	foundUpdatedVersion := false
+	for _, version := range versions {
+		if version.ID == updated.CurrentDiffVersion.ID && version.HeadOID == comparison.snapshot.HeadOID {
+			foundUpdatedVersion = true
+		}
+	}
+	if err != nil || len(versions) != 2 || updated.CurrentDiffVersion.HeadOID != comparison.snapshot.HeadOID || !foundUpdatedVersion {
+		t.Fatalf("updated diff versions = %+v, pull request = %+v, error = %v", versions, updated, err)
+	}
+	threadsInput := pullrequest.ListReviewThreadsInput{Actor: actor, RepositoryID: repo.ID, Number: pr.Number}
+	threads, err := lifecycle.ListReviewThreads(ctx, threadsInput)
+	if err != nil || len(threads) != len(anchors) {
+		t.Fatalf("review threads after refresh = %+v, %v", threads, err)
+	}
+	for _, thread := range threads {
+		original, ok := createdThreads[thread.ID]
+		outdated := original.Anchor.Line == 1
+		if !ok || thread.Anchor != original.Anchor || thread.DiffVersionID != original.DiffVersionID ||
+			thread.DiffVersion.HeadOID != pr.ResolvedHeadOID || thread.Outdated != outdated ||
+			len(thread.Comments) != 1 || thread.Comments[0].ID != original.Comments[0].ID ||
+			thread.Comments[0].Outdated != outdated || thread.Comments[0].Body != "review comment" {
+			t.Errorf("review thread after refresh = %+v, original = %+v", thread, original)
+		}
+	}
+	threadsInput.Actor = repository.Principal{}
+	if threads, err := lifecycle.ListReviewThreads(ctx, threadsInput); !errors.Is(err, pullrequest.ErrNotFound) || len(threads) != 0 {
+		t.Fatalf("anonymous historical threads = %+v, %v", threads, err)
 	}
 	var next int64
 	if err := schema.Client.DB.QueryRowContext(ctx, `SELECT next_issue_number FROM repositories WHERE id = $1`, repo.ID).Scan(&next); err != nil {
@@ -114,7 +186,10 @@ func TestPostgresStoreLifecycleAndSharedNumbering(t *testing.T) {
 	if err != nil || closed.State != pullrequest.StateClosed || closed.ClosedAt == nil || closed.ClosedBy != owner.ID {
 		t.Fatalf("closed = %+v, %v", closed, err)
 	}
-	page, err := store.List(ctx, pullrequest.StoreList{RepositoryID: repo.ID, State: pullrequest.StateClosed, AuthorID: owner.ID})
+	schema.Client.DB.SetMaxOpenConns(1)
+	listCtx, cancelList := context.WithTimeout(ctx, 5*time.Second)
+	page, err := store.List(listCtx, pullrequest.StoreList{RepositoryID: repo.ID, State: pullrequest.StateClosed, AuthorID: owner.ID})
+	cancelList()
 	if err != nil || len(page.PullRequests) != 1 || page.PullRequests[0].ID != pr.ID {
 		t.Fatalf("list = %+v, %v", page, err)
 	}
@@ -130,7 +205,6 @@ func TestPostgresStoreLifecycleAndSharedNumbering(t *testing.T) {
 	}
 
 	t.Run("stale edit with one connection", func(t *testing.T) {
-		schema.Client.DB.SetMaxOpenConns(1)
 		editCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		_, err := store.Edit(editCtx, pullrequest.StoreEdit{
