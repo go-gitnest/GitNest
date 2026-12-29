@@ -56,6 +56,8 @@ var (
 	ErrPayloadTooLarge   = errors.New("repository_dispatch payload is too large")
 	ErrInvalidPayload    = errors.New("repository_dispatch payload must be a JSON object")
 	ErrInvalidSchedule   = errors.New("workflow schedule is invalid")
+	ErrUnknownNeed       = errors.New("workflow job needs an unknown job")
+	ErrJobCycle          = errors.New("workflow jobs contain a dependency cycle")
 )
 
 // Limits can be lowered by an operator or a test while retaining safe
@@ -389,6 +391,9 @@ func ParseWithLimits(data []byte, limits Limits) (Definition, error) {
 			return Definition{}, fmt.Errorf("%w: job %q has no runs-on", ErrInvalidWorkflow, id)
 		}
 	}
+	if err := validateJobGraph(definition.Jobs); err != nil {
+		return Definition{}, err
+	}
 	if definition.On.WorkflowDispatch != nil && len(definition.On.WorkflowDispatch.Inputs) > limits.MaxInputs {
 		return Definition{}, fmt.Errorf("%w: workflow has too many dispatch inputs", ErrInvalidWorkflow)
 	}
@@ -416,6 +421,60 @@ func ParseWithLimits(data []byte, limits Limits) (Definition, error) {
 	}
 	return definition, nil
 }
+
+// validateJobGraph runs during workflow parsing so an invalid dependency graph
+// cannot be persisted and later become a scheduler decision.  The traversal is
+// deterministic to keep the reported job stable across map iterations.
+func validateJobGraph(jobs map[string]Job) error {
+	ids := make([]string, 0, len(jobs))
+	for id := range jobs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		for _, need := range jobs[id].Needs {
+			if _, ok := jobs[need]; !ok {
+				return fmt.Errorf("%w: job %q needs %q", ErrUnknownNeed, id, need)
+			}
+		}
+	}
+	const (
+		unseen = 0
+		active = 1
+		done   = 2
+	)
+	marks := make(map[string]int, len(jobs))
+	var visit func(string) error
+	visit = func(id string) error {
+		switch marks[id] {
+		case active:
+			return fmt.Errorf("%w at job %q", ErrJobCycle, id)
+		case done:
+			return nil
+		}
+		marks[id] = active
+		needs := append([]string(nil), jobs[id].Needs...)
+		sort.Strings(needs)
+		for _, need := range needs {
+			if err := visit(need); err != nil {
+				return err
+			}
+		}
+		marks[id] = done
+		return nil
+	}
+	for _, id := range ids {
+		if err := visit(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateJobGraph validates the needs DAG independently of YAML parsing. It
+// is used by the scheduler when a definition came from durable JSON rather
+// than directly from a workflow file.
+func ValidateJobGraph(jobs map[string]Job) error { return validateJobGraph(jobs) }
 
 func ParseReader(r io.Reader) (Definition, error) {
 	data, err := io.ReadAll(io.LimitReader(r, MaxFileBytes+1))

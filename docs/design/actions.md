@@ -27,9 +27,10 @@ durable run request (`workflow_run_requests`, migration 0044) carrying an
 idempotency key derived from the event, so a duplicate delivery or a
 restart between receipt and run creation cannot produce a second run. Run
 creation then expands the request into `workflow_runs` and, from W5.3,
-`workflow_jobs` rows that carry their own lease columns (state, runner ID,
-attempt, lease expiry, heartbeat). The scheduler claims jobs with a single
-transactional update, so two workers cannot claim the same job.
+`workflow_jobs` rows (migration 0045) that carry their own lease columns
+(state, runner ID, attempt, lease expiry, heartbeat). The scheduler claims
+jobs with a single transactional update, so two workers cannot claim the
+same job; an expired lease retries or fails the job deterministically.
 
 Reusing the notifications outbox was considered and rejected: notifications
 are fire-and-forget deliveries, while a run request is the source of truth
@@ -54,8 +55,9 @@ credentials.
 
 ## Consequence
 
-W5.1 and W5.2 can land without a runner: workflow files are discovered and
-validated at the triggering ref, and events become durable run requests.
-Nothing executes until W5.3 (scheduler) and W5.6 (step execution) arrive,
-and when they do, they consume the request table and the protocol above
-rather than inventing their own.
+W5.1-W5.4 land without a runner: workflow files are discovered and
+validated at the triggering ref, events become durable run requests, runs
+expand into leased job rows, and expressions evaluate against an allowlisted
+context with secret masking. Nothing executes until W5.6 (step execution)
+arrives; it consumes the job table and the protocol above rather than
+inventing its own.

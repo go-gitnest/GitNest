@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/go-gitnest/GitNest/internal/actions/scheduler"
 	"github.com/go-gitnest/GitNest/internal/actions/workflow"
 )
 
@@ -41,6 +42,9 @@ jobs:
 	}
 	if first[0].DefinitionSHA != definition.CommitSHA || first[0].RunID == "" {
 		t.Fatalf("request did not retain immutable revision: %#v", first[0])
+	}
+	if jobs := store.Jobs(first[0].RunID); len(jobs) != 1 || jobs[0].State != scheduler.StateQueued {
+		t.Fatalf("materialized jobs = %#v, want one queued job", jobs)
 	}
 }
 
