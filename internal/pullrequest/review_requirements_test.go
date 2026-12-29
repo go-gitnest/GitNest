@@ -103,6 +103,9 @@ func TestReviewRequirementEvaluation(t *testing.T) {
 	staleApproval := Review{ReviewerID: first.UserID, HeadOID: "previous-head", State: ReviewStateApproved}
 	selfApproval := Review{ReviewerID: author.UserID, HeadOID: head, State: ReviewStateApproved}
 	changes := Review{ReviewerID: second.UserID, HeadOID: head, State: ReviewStateChangesRequested}
+	dismissal := ReviewDismissal{Reason: ReviewDismissalHeadChanged, OldHeadOID: head, NewHeadOID: "new-head", ActorKind: audit.ActorSystem}
+	dismissed := approval
+	dismissed.Dismissal = &dismissal
 	for _, test := range []struct {
 		name        string
 		requirement ReviewRequirement
@@ -162,6 +165,21 @@ func TestReviewRequirementEvaluation(t *testing.T) {
 			requirement: ReviewRequirement{MinimumApprovals: 1, DismissStaleApprovals: true},
 			reviews:     []Review{staleApproval},
 			want:        ReviewRequirementEvaluation{MissingApprovals: 1, StaleApprovalsBy: []string{first.UserID}},
+		},
+		{
+			name:        "dismissed approval stays dismissed when its head is restored",
+			requirement: ReviewRequirement{MinimumApprovals: 1, RequiredReviewers: []RequiredReviewer{first}},
+			reviews:     []Review{dismissed, approval},
+			want: ReviewRequirementEvaluation{
+				MissingApprovals: 1, MissingReviewers: []RequiredReviewer{first},
+				DismissedApprovalsBy: map[string]ReviewDismissal{first.UserID: dismissal},
+			},
+		},
+		{
+			name:        "a new approval supersedes a dismissed decision",
+			requirement: ReviewRequirement{MinimumApprovals: 1, RequiredReviewers: []RequiredReviewer{first}},
+			reviews:     []Review{approval, dismissed},
+			want:        ReviewRequirementEvaluation{Satisfied: true, ApprovalCount: 1},
 		},
 		{
 			name:        "author is excluded from the reviewer list and the count by default",

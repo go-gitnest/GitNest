@@ -11,18 +11,80 @@ import (
 
 var _ ReviewStore = (*PostgresStore)(nil)
 
-const reviewReadColumns = `id, pull_request_id, reviewer_id, state, body, head_oid, created_at, updated_at`
+const (
+	actionReviewDismissed = "pull_request.review_dismissed"
+	reviewReadColumns     = `id, pull_request_id, reviewer_id, state, body, head_oid, created_at, updated_at,
+		dismissed_at, dismissal_reason, dismissal_actor_kind, dismissal_actor_id, dismissal_head_oid`
+)
 
 func readReview(row interface{ Scan(...any) error }) (Review, error) {
 	var review Review
-	var reviewerID sql.NullString
+	var reviewerID, dismissalReason, dismissalActorKind, dismissalActorID, dismissalHeadOID sql.NullString
+	var dismissedAt sql.NullTime
 	err := row.Scan(&review.ID, &review.PullRequestID, &reviewerID, &review.State,
-		&review.Body, &review.HeadOID, &review.CreatedAt, &review.UpdatedAt)
+		&review.Body, &review.HeadOID, &review.CreatedAt, &review.UpdatedAt,
+		&dismissedAt, &dismissalReason, &dismissalActorKind, &dismissalActorID, &dismissalHeadOID)
 	if err != nil {
 		return Review{}, err
 	}
 	review.ReviewerID = reviewerID.String
+	if dismissedAt.Valid {
+		review.Dismissal = &ReviewDismissal{
+			At: dismissedAt.Time, Reason: dismissalReason.String, ActorKind: audit.ActorKind(dismissalActorKind.String),
+			ActorID: dismissalActorID.String, OldHeadOID: review.HeadOID, NewHeadOID: dismissalHeadOID.String,
+		}
+	}
 	return review, nil
+}
+
+// dismissStaleApprovals runs under the same pull-request lock as the head
+// update and review submission. The policy only dismisses approvals. Comments
+// and requests for changes survive a head update.
+func dismissStaleApprovals(ctx context.Context, tx *sql.Tx, repositoryID, pullRequestID, oldHeadOID, newHeadOID, actorID string, actorKind audit.ActorKind) error {
+	if actorID == "" {
+		actorKind = audit.ActorSystem
+	} else if actorKind == "" {
+		actorKind = audit.ActorUser
+	}
+	rows, err := tx.QueryContext(ctx, `
+		UPDATE reviews
+		SET dismissed_at = statement_timestamp(), dismissal_reason = $5,
+		    dismissal_actor_kind = $6, dismissal_actor_id = $7, dismissal_head_oid = $4, updated_at = statement_timestamp()
+		WHERE pull_request_id = $1 AND head_oid = $3 AND state = 'approved' AND dismissed_at IS NULL
+		  AND EXISTS (SELECT 1 FROM review_requirements WHERE repository_id = $2 AND dismiss_stale_approvals)
+		RETURNING id`, pullRequestID, repositoryID, oldHeadOID, newHeadOID, ReviewDismissalHeadChanged, actorKind, nullableString(actorID))
+	if err != nil {
+		return fmt.Errorf("dismiss stale approvals: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var reviewIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return fmt.Errorf("read dismissed approval: %w", err)
+		}
+		reviewIDs = append(reviewIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("dismiss stale approvals: %w", err)
+	}
+	detail := map[string]any{
+		"reason": ReviewDismissalHeadChanged, "old_head_oid": oldHeadOID, "new_head_oid": newHeadOID,
+	}
+	if actorID != "" {
+		detail["comparison_actor_id"] = actorID
+	}
+	for _, reviewID := range reviewIDs {
+		if err := recordEvent(ctx, tx, audit.Event{
+			Action: actionReviewDismissed, ActorKind: audit.ActorSystem,
+			ScopeType: audit.ScopePullRequest, ScopeID: pullRequestID,
+			SubjectType: audit.SubjectReview, SubjectID: reviewID,
+			Detail: detail,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *PostgresStore) CreateReview(ctx context.Context, input StoreCreateReview) (Review, error) {

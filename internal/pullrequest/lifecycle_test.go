@@ -35,6 +35,7 @@ type lifecycleComparisonFake struct {
 	comparison Comparison
 	err        error
 	calls      []CompareInput
+	onCompare  func(Comparison)
 }
 
 func (f *lifecycleComparisonFake) Compare(_ context.Context, input CompareInput) (Comparison, error) {
@@ -55,6 +56,9 @@ func (f *lifecycleComparisonFake) Compare(_ context.Context, input CompareInput)
 	}
 	if result.MergeBaseOID == "" {
 		result.MergeBaseOID = "merge-base"
+	}
+	if f.onCompare != nil {
+		f.onCompare(result)
 	}
 	return result, nil
 }
@@ -122,7 +126,7 @@ func (f *lifecycleStoreFake) Edit(_ context.Context, input StoreEdit) (PullReque
 		return PullRequest{}, ErrNotFound
 	}
 	if input.ExpectedVersion != pr.Version {
-		return PullRequest{}, errors.New("conflict")
+		return PullRequest{}, ErrConflict
 	}
 	pr.Title, pr.Body, pr.Version = input.Title, input.Body, pr.Version+1
 	if input.Comparison != nil {
@@ -130,6 +134,7 @@ func (f *lifecycleStoreFake) Edit(_ context.Context, input StoreEdit) (PullReque
 		pr.ResolvedBaseOID = input.Comparison.BaseOID
 		pr.ResolvedHeadOID = input.Comparison.HeadOID
 		pr.MergeBaseOID = input.Comparison.MergeBaseOID
+		pr.CurrentDiffVersion.PatchFingerprint = comparisonPatchFingerprint(*input.Comparison)
 	}
 	f.rows[input.Number] = pr
 	return pr, nil
@@ -275,12 +280,16 @@ func TestRefreshComparisonUsesTheLifecycleSnapshotPathAndReadAuthorization(t *te
 	service, store, comparison, access := lifecycleFixture()
 	pr := createLifecyclePR(t, service, false)
 	comparison.comparison = Comparison{BaseOID: "new-base", HeadOID: "new-head", MergeBaseOID: "new-merge"}
-	refreshed, err := service.RefreshComparison(context.Background(), RefreshComparisonInput{
+	input := RefreshComparisonInput{
 		Actor: repository.User(testUserID, false), RepositoryID: testRepoID, Number: pr.Number,
-	})
+	}
+	refreshed, err := service.RefreshComparison(context.Background(), input)
 	if err != nil || refreshed.ResolvedHeadOID != "new-head" || len(store.editCalls) != 1 ||
 		store.editCalls[0].Comparison == nil || store.editCalls[0].Comparison.PatchFingerprint == "" {
 		t.Fatalf("refresh = %+v, err=%v, edits=%+v", refreshed, err, store.editCalls)
+	}
+	if repeated, err := service.SynchronizeComparison(context.Background(), input); err != nil || repeated != refreshed || len(store.editCalls) != 1 {
+		t.Fatalf("repeated refresh = %+v, err=%v, edits=%+v", repeated, err, store.editCalls)
 	}
 	access.levels[testRepoID] = repository.LevelNone
 	if _, err := service.RefreshComparison(context.Background(), RefreshComparisonInput{
@@ -288,7 +297,39 @@ func TestRefreshComparisonUsesTheLifecycleSnapshotPathAndReadAuthorization(t *te
 	}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("denied refresh = %v, want ErrNotFound", err)
 	}
-	if len(comparison.calls) != 2 {
+	if len(comparison.calls) != 3 || len(store.editCalls) != 1 {
 		t.Fatalf("denied refresh reached comparison: %d calls", len(comparison.calls))
+	}
+}
+
+func TestSynchronizeComparisonHandlesConcurrentUpdates(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		winnerHead string
+		wantErr    error
+	}{
+		{name: "same update", winnerHead: "new-head"},
+		{name: "different update", winnerHead: "other-head", wantErr: ErrConflict},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			service, store, comparison, _ := lifecycleFixture()
+			pr := createLifecyclePR(t, service, false)
+			comparison.comparison = Comparison{BaseOID: pr.ResolvedBaseOID, HeadOID: "new-head"}
+			comparison.onCompare = func(resolved Comparison) {
+				resolved.HeadOID = test.winnerHead
+				if _, err := store.Edit(t.Context(), StoreEdit{
+					RepositoryID: pr.RepositoryID, Number: pr.Number, ExpectedVersion: pr.Version,
+					Title: pr.Title, Body: pr.Body, Comparison: &resolved,
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := service.SynchronizeComparison(t.Context(), RefreshComparisonInput{
+				Actor: repository.User(testUserID, false), RepositoryID: pr.RepositoryID, Number: pr.Number,
+			})
+			if !errors.Is(err, test.wantErr) || (err == nil && got != store.rows[pr.Number]) {
+				t.Fatalf("synchronize with a concurrent update = %+v, %v, want error %v", got, err, test.wantErr)
+			}
+		})
 	}
 }

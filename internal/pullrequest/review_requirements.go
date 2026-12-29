@@ -74,14 +74,15 @@ type ReviewRequirementStore interface {
 
 // ReviewRequirementEvaluation explains every unmet review condition at HeadOID.
 type ReviewRequirementEvaluation struct {
-	HeadOID            string
-	Satisfied          bool
-	ApprovalCount      int64 // Distinct reviewers with current-head approvals.
-	AuthorCredited     bool  // One additional credit from the repository policy.
-	MissingApprovals   int64
-	MissingReviewers   []RequiredReviewer
-	ChangesRequestedBy []string // User IDs with an outstanding change request.
-	StaleApprovalsBy   []string // User IDs whose latest approval was for a different head.
+	HeadOID              string
+	Satisfied            bool
+	ApprovalCount        int64 // Distinct reviewers with current-head approvals.
+	AuthorCredited       bool  // One additional credit from the repository policy.
+	MissingApprovals     int64
+	MissingReviewers     []RequiredReviewer
+	ChangesRequestedBy   []string                   // User IDs with an outstanding change request.
+	StaleApprovalsBy     []string                   // User IDs whose latest approval is for a different head and was retained.
+	DismissedApprovalsBy map[string]ReviewDismissal // Latest decisions dismissed by the policy, keyed by user ID.
 }
 
 func (s *LifecycleService) GetReviewRequirement(ctx context.Context, actor repository.Principal, repositoryID string) (ReviewRequirement, error) {
@@ -164,6 +165,13 @@ func evaluateReviewRequirement(snapshot ReviewRequirementSnapshot) ReviewRequire
 		if reviewerID == snapshot.AuthorID {
 			continue
 		}
+		if review.Dismissal != nil {
+			if result.DismissedApprovalsBy == nil {
+				result.DismissedApprovalsBy = make(map[string]ReviewDismissal)
+			}
+			result.DismissedApprovalsBy[reviewerID] = *review.Dismissal
+			continue
+		}
 		switch review.State {
 		case ReviewStateApproved:
 			if review.HeadOID == snapshot.HeadOID {
@@ -181,7 +189,7 @@ func evaluateReviewRequirement(snapshot ReviewRequirementSnapshot) ReviewRequire
 			continue
 		}
 		review := current[reviewer.UserID]
-		if review.State != ReviewStateApproved || review.HeadOID != snapshot.HeadOID {
+		if review.State != ReviewStateApproved || review.HeadOID != snapshot.HeadOID || review.Dismissal != nil {
 			result.MissingReviewers = append(result.MissingReviewers, reviewer)
 		}
 	}

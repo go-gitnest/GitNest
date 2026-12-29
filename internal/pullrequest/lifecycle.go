@@ -130,12 +130,13 @@ type StoreCreate struct {
 
 // StoreEdit carries the complete new projection. Comparison is nil for a
 // title/body-only edit and non-nil when the recorded base or head comparison
-// changed. The store records the new immutable diff version in this same
-// transaction and updates thread freshness there.
+// changed. The store records the new immutable diff version, updates thread
+// freshness and applies stale approval dismissal in the same transaction.
 type StoreEdit struct {
 	RepositoryID    string
 	Number          int64
 	ActorID         string
+	ActorKind       audit.ActorKind
 	Title           string
 	Body            string
 	ExpectedVersion int
@@ -391,7 +392,8 @@ func diffVersionForPullRequest(ctx context.Context, store DiffVersionStore, pull
 // RefreshComparison re-resolves the existing refs and feeds a changed result
 // through StoreEdit. This is the lifecycle hook for a push or force push. It
 // deliberately uses the same optimistic version and transactional update path
-// as a base-ref edit, so diff versions and thread freshness cannot diverge.
+// as a base-ref edit, keeping diff versions, thread freshness and dismissals
+// consistent with the stored head.
 type RefreshComparisonInput struct {
 	Actor        repository.Principal
 	RepositoryID string
@@ -423,14 +425,28 @@ func (s *LifecycleService) RefreshComparison(ctx context.Context, input RefreshC
 	if resolved.PatchFingerprint == "" {
 		resolved.PatchFingerprint = comparisonPatchFingerprint(resolved)
 	}
-	if resolved.BaseOID == existing.ResolvedBaseOID && resolved.HeadOID == existing.ResolvedHeadOID &&
-		resolved.PatchFingerprint == existing.CurrentDiffVersion.PatchFingerprint {
+	if comparisonIsCurrent(existing, resolved) {
 		return existing, nil
 	}
-	return s.store.Edit(ctx, StoreEdit{
-		RepositoryID: input.RepositoryID, Number: input.Number, ActorID: input.Actor.UserID,
+	actorID, actorKind, _, _ := audit.Actor(input.Actor.UserID, input.Actor.IsInstanceAdmin, audit.RequestContext{})
+	updated, err := s.store.Edit(ctx, StoreEdit{
+		RepositoryID: input.RepositoryID, Number: input.Number, ActorID: actorID, ActorKind: actorKind,
 		Title: existing.Title, Body: existing.Body, ExpectedVersion: existing.Version, Comparison: &resolved,
 	})
+	if errors.Is(err, ErrConflict) {
+		// Another worker may already have committed this same comparison.
+		latest, readErr := s.store.Get(ctx, input.RepositoryID, input.Number)
+		if readErr == nil && comparisonIsCurrent(latest, resolved) {
+			return latest, nil
+		}
+	}
+	return updated, err
+}
+
+func comparisonIsCurrent(pr PullRequest, comparison Comparison) bool {
+	return pr.ResolvedBaseOID == comparison.BaseOID && pr.ResolvedHeadOID == comparison.HeadOID &&
+		pr.BaseRef == comparison.BaseRef && pr.HeadRepositoryID == comparison.HeadRepositoryID && pr.HeadRef == comparison.HeadRef &&
+		pr.CurrentDiffVersion.PatchFingerprint == comparison.PatchFingerprint
 }
 
 // SynchronizeComparison is a descriptive alias for workers that process a
@@ -547,8 +563,9 @@ func (s *LifecycleService) Edit(ctx context.Context, input EditInput) (PullReque
 	if expected < 1 {
 		expected = existing.Version
 	}
+	actorID, actorKind, _, _ := audit.Actor(input.Actor.UserID, input.Actor.IsInstanceAdmin, input.Request)
 	return s.store.Edit(ctx, StoreEdit{
-		RepositoryID: input.RepositoryID, Number: input.Number, ActorID: input.Actor.UserID,
+		RepositoryID: input.RepositoryID, Number: input.Number, ActorID: actorID, ActorKind: actorKind,
 		Title: title, Body: body, ExpectedVersion: expected, Comparison: comparison,
 	})
 }
