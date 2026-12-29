@@ -424,20 +424,20 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 
 ### Workflow model (P5)
 
-- [ ] Discovery of `.github/workflows/*.yml` and `*.yaml` at the triggering ref — P5
-- [ ] Strict YAML parsing that rejects duplicate keys, unknown keys, and unknown step types — P5
-- [ ] Published JSON Schema for workflow files — P5
-- [ ] Workflow file size and job and step count caps at parse time — P5
-- [ ] Run records storing the exact commit SHA the definition was read from — P5
-- [ ] Disabled workflows producing no run — P5
+- [x] Discovery of `.github/workflows/*.yml` and `*.yaml` at the triggering ref — P5
+- [x] Strict YAML parsing that rejects duplicate keys, unknown keys, and unknown step types — P5
+- [x] Published JSON Schema for workflow files — P5
+- [x] Workflow file size and job and step count caps at parse time — P5
+- [x] Run records storing the exact commit SHA the definition was read from — P5
+- [x] Disabled workflows producing no run — P5
 - [ ] Triggers: `push` with branch and path filters — P5
 - [ ] Triggers: `pull_request` with types, branches, and paths filters — P5
-- [ ] Triggers: `schedule` (UTC cron with a minimum interval) — P5
-- [ ] Triggers: `workflow_dispatch` with typed inputs — P5
-- [ ] Triggers: `repository_dispatch` with a bounded JSON payload — P5
+- [x] Triggers: `schedule` (UTC cron with a minimum interval) — P5
+- [x] Triggers: `workflow_dispatch` with typed inputs — P5
+- [x] Triggers: `repository_dispatch` with a bounded JSON payload — P5
 - [ ] Triggers: `release` and tag triggers — P5
-- [ ] Durable run requests persisted before run creation — P5
-- [ ] Duplicate event delivery producing exactly one run — P5
+- [x] Durable run requests persisted before run creation — P5
+- [x] Duplicate event delivery producing exactly one run — P5
 - [ ] Job DAG from `needs` with cycles rejected at parse time — P5
 - [ ] Independent jobs running concurrently under an instance limit — P5
 - [ ] Skipped dependency skipping its dependents — P5
