@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/go-gitnest/GitNest/internal/actions"
 	"github.com/go-gitnest/GitNest/internal/activity"
 	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/go-gitnest/GitNest/internal/comments"
@@ -184,6 +185,8 @@ func (a *App) Run(ctx context.Context) error {
 		Merge:      pullrequest.NewMergeService(repositories, pullRequestStore, runner, layout),
 	})
 	api.RegisterSettings(mux, accounts, owners, repositories)
+	actionService := actions.NewService(actions.NewPostgresStore(db.DB))
+	api.RegisterActions(mux, accounts, owners, repositories, actionService)
 	api.RegisterTransfers(mux, accounts, owners, repositories)
 	api.RegisterOrganizations(mux, accounts, owners, organizationService, repositories)
 	activityService, err := activity.NewService(audit.NewReader(db.DB), repositories, organizationService)
