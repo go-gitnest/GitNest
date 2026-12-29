@@ -82,7 +82,7 @@ func (s *PostgresStore) CreateToken(ctx context.Context, token NewTokenRecord) (
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO personal_access_tokens
 			(id, user_id, name, token_prefix, token_hash, kind, scopes, selector, selector_owner_id, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, '')::uuid, $10)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, '')::uuid, $10)
 		RETURNING `+tokenColumns,
 		token.ID, token.UserID, token.Name, token.TokenPrefix, token.TokenHash,
 		token.Kind, token.Scopes, token.Selector, token.SelectorOwnerID, token.ExpiresAt,
