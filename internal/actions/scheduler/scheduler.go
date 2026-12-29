@@ -104,6 +104,11 @@ func (j *Job) normalize() {
 	if j.State == "" {
 		j.State = StateQueued
 	}
+	if j.Needs == nil {
+		// json.Marshal(nil) is "null", which the workflow_jobs needs
+		// check (jsonb_typeof = 'array') rejects.
+		j.Needs = []string{}
+	}
 	if len(j.MatrixPayload) == 0 && len(j.Matrix) > 0 {
 		j.MatrixPayload = append(json.RawMessage(nil), j.Matrix...)
 	}
