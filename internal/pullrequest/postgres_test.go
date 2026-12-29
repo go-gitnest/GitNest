@@ -95,17 +95,29 @@ func TestPostgresStoreLifecycleAndSharedNumbering(t *testing.T) {
 	anchors := []pullrequest.ReviewAnchor{
 		{FilePath: "file.go", Side: pullrequest.DiffSideRight, Line: 1, HeadOID: pr.ResolvedHeadOID},
 		{FilePath: "file.go", Side: pullrequest.DiffSideRight, Line: 2, HeadOID: pr.ResolvedHeadOID},
+		{FilePath: "file.go", Side: pullrequest.DiffSideRight, StartLine: 1, Line: 2, HeadOID: pr.ResolvedHeadOID},
 	}
+	const body = "Review comment:\n\n```suggestion\nproposed text\n```"
 	createdThreads := make(map[string]pullrequest.ReviewThread)
 	for _, anchor := range anchors {
 		thread, err := lifecycle.CreateReviewThread(ctx, pullrequest.CreateReviewThreadInput{
 			Actor: actor, RepositoryID: repo.ID, Number: pr.Number, DiffVersionID: pr.DiffVersionID,
-			Anchor: anchor, Body: "review comment",
+			Anchor: anchor, Body: body,
 		})
 		if err != nil || thread.AnchorFingerprint == "" || thread.DiffVersionID != pr.DiffVersionID {
 			t.Fatalf("created thread at line %d = %+v, %v", anchor.Line, thread, err)
 		}
 		createdThreads[thread.ID] = thread
+	}
+	suggestionInput := pullrequest.GetInput{Actor: actor, RepositoryID: repo.ID, Number: pr.Number}
+	suggestions, err := lifecycle.ListReviewSuggestions(ctx, suggestionInput)
+	if err != nil || len(suggestions) != len(anchors) {
+		t.Fatalf("suggestions before refresh = %+v, %v", suggestions, err)
+	}
+	for _, suggestion := range suggestions {
+		if suggestion.Stale || suggestion.Anchor != createdThreads[suggestion.ThreadID].Anchor {
+			t.Fatalf("suggestion before refresh = %+v", suggestion)
+		}
 	}
 	comparison.snapshot.HeadOID = "cccccccccccccccccccccccccccccccccccccccc"
 	comparison.snapshot.Files = []platformgit.DiffFile{{Path: "file.go", OldPath: "file.go",
@@ -133,12 +145,22 @@ func TestPostgresStoreLifecycleAndSharedNumbering(t *testing.T) {
 	}
 	for _, thread := range threads {
 		original, ok := createdThreads[thread.ID]
-		outdated := original.Anchor.Line == 1
+		outdated := original.Anchor.Line == 1 || original.Anchor.StartLine == 1
 		if !ok || thread.Anchor != original.Anchor || thread.DiffVersionID != original.DiffVersionID ||
 			thread.DiffVersion.HeadOID != pr.ResolvedHeadOID || thread.Outdated != outdated ||
 			len(thread.Comments) != 1 || thread.Comments[0].ID != original.Comments[0].ID ||
-			thread.Comments[0].Outdated != outdated || thread.Comments[0].Body != "review comment" {
+			thread.Comments[0].Outdated != outdated || thread.Comments[0].Body != body {
 			t.Errorf("review thread after refresh = %+v, original = %+v", thread, original)
+		}
+	}
+	suggestions, err = lifecycle.ListReviewSuggestions(ctx, suggestionInput)
+	if err != nil || len(suggestions) != len(anchors) {
+		t.Fatalf("suggestions after refresh = %+v, %v", suggestions, err)
+	}
+	for _, suggestion := range suggestions {
+		stale := suggestion.Anchor.Line == 1 || suggestion.Anchor.StartLine == 1
+		if suggestion.Stale != stale || suggestion.DiffVersionID != pr.DiffVersionID {
+			t.Errorf("suggestion after refresh = %+v, want stale = %v on original diff version", suggestion, stale)
 		}
 	}
 	threadsInput.Actor = repository.Principal{}

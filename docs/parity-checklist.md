@@ -249,7 +249,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] Review threads with reply, edit, delete, resolve, and unresolve — P3
 - [x] Aggregate review state derived from current reviews — P3
 - [x] Outdated comment marking after a new push — P3
-- [ ] Suggested changes parsed, validated, and marked stale when anchors move — P3
+- [x] Suggested changes parsed, validated, and marked stale when anchors move — P3
 - [ ] Minimum approving reviewer count per repository — P3
 - [ ] Requirement that the author's own approval does not count — P3
 - [ ] Required review from CODEOWNERS — P8

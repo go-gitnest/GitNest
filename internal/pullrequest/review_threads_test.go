@@ -83,6 +83,8 @@ func TestCreateReviewThreadValidatesAnchorAndBody(t *testing.T) {
 		{FilePath: "/src/file.go", Side: DiffSideLeft, Line: 9, HeadOID: "current-head"},
 		{FilePath: "src/file.go", Side: "both", Line: 9, HeadOID: "current-head"},
 		{FilePath: "src/file.go", Side: DiffSideLeft, HeadOID: "current-head"},
+		{FilePath: "src/file.go", Side: DiffSideLeft, StartLine: -1, Line: 9, HeadOID: "current-head"},
+		{FilePath: "src/file.go", Side: DiffSideLeft, StartLine: 10, Line: 9, HeadOID: "current-head"},
 		{FilePath: "src/file.go", Side: DiffSideLeft, Line: 9},
 	} {
 		invalid := input

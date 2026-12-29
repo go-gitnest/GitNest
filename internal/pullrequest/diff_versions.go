@@ -98,17 +98,30 @@ var diffHunkPattern = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+)
 // anchorMatchesComparison requires evidence from both versions at the original
 // coordinates. Repeated lines can match only when the file patch is identical.
 func anchorMatchesComparison(anchor ReviewAnchor, fingerprint string, comparison Comparison) bool {
-	oldPatch, oldLine, ok := strings.Cut(fingerprint, ":")
+	return fingerprint != "" && anchorFingerprintsMatch(fingerprint, comparisonAnchorFingerprint(comparison, anchor))
+}
+
+func anchorFingerprintsMatch(original, current string) bool {
+	oldPatch, oldLine, ok := strings.Cut(original, ":")
 	if !ok {
 		return false
 	}
-	current := comparisonAnchorFingerprint(comparison, anchor)
 	newPatch, newLine, ok := strings.Cut(current, ":")
 	return ok && (oldPatch == newPatch || (oldLine != "" && oldLine == newLine))
 }
 
 func comparisonAnchorFingerprint(comparison Comparison, anchor ReviewAnchor) string {
-	var fingerprint string
+	return comparisonAnchorEvidence(comparison, anchor).fingerprint
+}
+
+type diffAnchorEvidence struct {
+	fingerprint   string
+	headPath      string
+	headFirstLine int
+}
+
+func comparisonAnchorEvidence(comparison Comparison, anchor ReviewAnchor) diffAnchorEvidence {
+	var evidence diffAnchorEvidence
 	found := false
 	for _, file := range comparisonFiles(comparison) {
 		filePath := file.Path
@@ -119,12 +132,12 @@ func comparisonAnchorFingerprint(comparison Comparison, anchor ReviewAnchor) str
 			continue
 		}
 		if found || file.Truncated || file.PatchDeferred || file.Patch == "" || file.Binary {
-			return ""
+			return diffAnchorEvidence{}
 		}
 		found = true
-		fingerprint = patchLineFingerprint(file, anchor.Side, anchor.Line)
+		evidence = patchAnchorEvidence(file, anchor)
 	}
-	return fingerprint
+	return evidence
 }
 
 func comparisonFiles(comparison Comparison) []platformgit.DiffFile {
@@ -137,12 +150,16 @@ func comparisonFiles(comparison Comparison) []platformgit.DiffFile {
 	return comparison.ChangedFiles
 }
 
-func patchLineFingerprint(file platformgit.DiffFile, side DiffSide, wanted int) string {
+func patchAnchorEvidence(file platformgit.DiffFile, anchor ReviewAnchor) diffAnchorEvidence {
+	firstLine := anchor.firstLine()
 	oldLine, newLine := 0, 0
 	inHunk := false
 	lines := strings.Split(file.Patch, "\n")
 	counts := make(map[string]int)
-	var content, position string
+	type anchorLine struct{ content, position string }
+	var selected []anchorLine
+	headFirstLine := 0
+	headRange := true
 	for index, line := range lines {
 		if matches := diffHunkPattern.FindStringSubmatch(line); matches != nil {
 			oldLine = mustParseDiffLine(matches[1])
@@ -154,7 +171,8 @@ func patchLineFingerprint(file platformgit.DiffFile, side DiffSide, wanted int) 
 			continue
 		}
 		lineNumber, oppositeLine := newLine, oldLine
-		if side == DiffSideLeft {
+		headLine := newLine
+		if anchor.Side == DiffSideLeft {
 			lineNumber, oppositeLine = oldLine, newLine
 		}
 		switch line[0] {
@@ -163,39 +181,69 @@ func patchLineFingerprint(file platformgit.DiffFile, side DiffSide, wanted int) 
 			newLine++
 		case '-':
 			oldLine++
-			if side != DiffSideLeft {
+			if anchor.Side != DiffSideLeft {
 				continue
 			}
 		case '+':
 			newLine++
-			if side != DiffSideRight {
+			if anchor.Side != DiffSideRight {
 				continue
 			}
 		default:
 			continue
 		}
-		counts[line[1:]]++
-		if lineNumber == wanted {
-			if position != "" {
-				return ""
-			}
-			content = line[1:]
-			position = string(line[0]) + strconv.Itoa(oppositeLine)
-			if index+1 < len(lines) && lines[index+1] == `\ No newline at end of file` {
-				position += ":no-newline"
-			}
+		content := line[1:]
+		counts[content]++
+		if lineNumber < firstLine || lineNumber > anchor.Line {
+			continue
 		}
+		if lineNumber-firstLine != len(selected) {
+			return diffAnchorEvidence{}
+		}
+		if len(selected) == 0 {
+			headFirstLine = headLine
+		}
+		if line[0] == '-' || headLine-headFirstLine != len(selected) {
+			headRange = false
+		}
+		position := string(line[0]) + strconv.Itoa(oppositeLine)
+		if index+1 < len(lines) && lines[index+1] == `\ No newline at end of file` {
+			position += ":no-newline"
+		}
+		selected = append(selected, anchorLine{content: content, position: position})
 	}
-	if position == "" {
-		return ""
+	if len(selected) == 0 || len(selected)-1 != anchor.Line-firstLine {
+		return diffAnchorEvidence{}
 	}
-	location := file.OldPath + "\x00" + file.Path + "\x00" + string(side) + "\x00" + strconv.Itoa(wanted) + "\x00"
+	// Preserve the version-0025 digest for single-line anchors, including when
+	// the same line is supplied as both endpoints.
+	coordinate := strconv.Itoa(anchor.Line)
+	if firstLine != anchor.Line {
+		coordinate = strconv.Itoa(firstLine) + ":" + coordinate
+	}
+	location := file.OldPath + "\x00" + file.Path + "\x00" + string(anchor.Side) + "\x00" + coordinate + "\x00"
 	patch := sha256.Sum256([]byte(location + file.Patch))
-	if counts[content] != 1 {
-		return hex.EncodeToString(patch[:]) + ":"
+	evidence := diffAnchorEvidence{fingerprint: hex.EncodeToString(patch[:]) + ":"}
+	if headRange && headFirstLine > 0 && !file.Submodule && !file.Symlink {
+		evidence.headPath = file.Path
+		evidence.headFirstLine = headFirstLine
 	}
-	line := sha256.Sum256([]byte(location + position + "\x00" + content))
-	return hex.EncodeToString(patch[:]) + ":" + hex.EncodeToString(line[:])
+	var rangeContent strings.Builder
+	rangeContent.WriteString(location)
+	for index, line := range selected {
+		if counts[line.content] != 1 {
+			return evidence
+		}
+		if index > 0 {
+			rangeContent.WriteByte('\n')
+		}
+		rangeContent.WriteString(line.position)
+		rangeContent.WriteByte(0)
+		rangeContent.WriteString(line.content)
+	}
+	digest := sha256.Sum256([]byte(rangeContent.String()))
+	evidence.fingerprint += hex.EncodeToString(digest[:])
+	return evidence
 }
 
 func mustParseDiffLine(value string) int {
