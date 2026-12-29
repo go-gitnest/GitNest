@@ -12,10 +12,7 @@ import (
 	"time"
 )
 
-var (
-	ErrMergeConflict = errors.New("the branches have merge conflicts")
-	ErrRefChanged    = errors.New("a branch ref no longer has the expected object ID")
-)
+var ErrMergeConflict = errors.New("the branches have merge conflicts")
 
 // MergeConflictError carries the paths reported by Git's merge machinery.
 type MergeConflictError struct {
@@ -24,14 +21,6 @@ type MergeConflictError struct {
 
 func (e *MergeConflictError) Error() string { return ErrMergeConflict.Error() }
 func (e *MergeConflictError) Unwrap() error { return ErrMergeConflict }
-
-// RefChangedError identifies which expected branch value failed verification.
-type RefChangedError struct {
-	Head bool
-}
-
-func (e *RefChangedError) Error() string { return ErrRefChanged.Error() }
-func (e *RefChangedError) Unwrap() error { return ErrRefChanged }
 
 // CommitIdentity is a server-selected author or committer identity.
 type CommitIdentity struct {
@@ -162,8 +151,6 @@ type MergeRefUpdate struct {
 	MergeOID           string
 }
 
-const mergeRefTimeout = 10 * time.Second
-
 // UpdateMergeRef publishes to the target using the old base OID. The head is
 // verified in the same transaction, or locked in its fork during the update.
 func (r *Runner) UpdateMergeRef(ctx context.Context, update MergeRefUpdate) error {
@@ -175,74 +162,23 @@ func (r *Runner) UpdateMergeRef(ctx context.Context, update MergeRefUpdate) erro
 	if sameRepository && update.HeadRef == update.BaseRef {
 		return ErrInvalidArgument
 	}
-	if err := r.refuseSymbolicMergeRef(ctx, update.RepositoryPath, update.BaseRef, false, false); err != nil {
-		return err
-	}
-	setBase := fmt.Sprintf("option no-deref\nupdate %s %s %s\n", update.BaseRef, update.MergeOID, update.BaseOID)
-	verifyHead := fmt.Sprintf("option no-deref\nverify %s %s\n", update.HeadRef, update.HeadOID)
+	base := RefUpdate{Ref: update.BaseRef, OldOID: update.BaseOID, NewOID: update.MergeOID}
+	head := RefUpdate{Ref: update.HeadRef, OldOID: update.HeadOID}
 	if sameRepository {
-		if err := r.refuseSymbolicMergeRef(ctx, update.RepositoryPath, update.HeadRef, true, false); err != nil {
-			return err
-		}
-		result, err := r.runRefUpdate(ctx, update.RepositoryPath, strings.NewReader(verifyHead+setBase), nil, mergeRefTimeout, false)
-		if err != nil {
-			return mergeRefUpdateError(result, err, update.BaseRef, update.HeadRef)
-		}
-		return nil
+		return mergeHeadRefError(r.UpdateRefs(ctx, update.RepositoryPath, []RefUpdate{head, base}), head.Ref)
 	}
-	return r.updateMergeFromFork(ctx, update, verifyHead, setBase)
+	return r.updateMergeFromFork(ctx, update, base, head)
 }
 
-func (r *Runner) refuseSymbolicMergeRef(ctx context.Context, path, ref string, head, slotHeld bool) error {
-	var output bytes.Buffer
-	_, err := r.runCommand(ctx, Request{
-		Service: ServiceForEachRef, RepositoryPath: path,
-		Options:     []string{"--count=1", "--format=%(refname) %(symref)"},
-		ServiceArgs: []string{ref},
-		Stdout:      &output,
-		Limits:      Limits{Timeout: mergeRefTimeout, MaxCapturedBytes: 2048},
-	}, true, slotHeld)
-	if err != nil {
-		return fmt.Errorf("verify merge branch: %w", err)
+func mergeHeadRefError(err error, headRef string) error {
+	var changed *RefChangedError
+	if errors.As(err, &changed) && changed.Ref == headRef {
+		return &RefChangedError{Ref: headRef, Head: true}
 	}
-	if target, found := strings.CutPrefix(strings.TrimSuffix(output.String(), "\n"), ref+" "); found && target != "" {
-		return &RefChangedError{Head: head}
-	}
-	return nil
+	return err
 }
 
-func (r *Runner) runRefUpdate(ctx context.Context, path string, input io.Reader, output io.Writer, timeout time.Duration, slotHeld bool) (Result, error) {
-	return r.runCommand(ctx, Request{
-		Service: "update-ref", RepositoryPath: path,
-		Config:  []string{"core.hooksPath=" + os.DevNull},
-		Options: []string{"--stdin"},
-		Stdin:   input,
-		Stdout:  output,
-		Limits:  Limits{Timeout: timeout, MaxCapturedBytes: 128},
-	}, true, slotHeld)
-}
-
-func mergeRefUpdateError(result Result, err error, baseRef, headRef string) error {
-	if !result.Cancelled && !result.TimedOut && result.ExitCode != 0 {
-		for _, line := range strings.Split(result.StderrTail, "\n") {
-			line = strings.TrimPrefix(line, "fatal: ")
-			line = strings.TrimPrefix(line, "prepare: ")
-			if !strings.Contains(line, " but expected ") && !strings.Contains(line, "unable to resolve reference ") &&
-				!strings.Contains(line, "reference is missing") {
-				continue
-			}
-			switch {
-			case headRef != "" && strings.HasPrefix(line, "cannot lock ref '"+headRef+"': "):
-				return &RefChangedError{Head: true}
-			case baseRef != "" && strings.HasPrefix(line, "cannot lock ref '"+baseRef+"': "):
-				return &RefChangedError{}
-			}
-		}
-	}
-	return fmt.Errorf("update merge target: %w", err)
-}
-
-func (r *Runner) updateMergeFromFork(ctx context.Context, update MergeRefUpdate, verifyHead, setBase string) error {
+func (r *Runner) updateMergeFromFork(ctx context.Context, update MergeRefUpdate, base, head RefUpdate) error {
 	// One admitted operation holds a verify-only child in the fork while
 	// running short-lived commands. This also works with a one-slot runner.
 	if err := r.acquireSlot(); err != nil {
@@ -256,32 +192,25 @@ func (r *Runner) updateMergeFromFork(ctx context.Context, update MergeRefUpdate,
 	}
 	defer input.Close()
 	defer write.Close()
-	if _, err := io.WriteString(write, "start\n"+verifyHead+"prepare\n"); err != nil {
+	if _, err := io.WriteString(write, "start\n"+refUpdateCommand(head)+"prepare\n"); err != nil {
 		return err
 	}
 	ready := make(chan struct{})
 	output := &preparedRefOutput{ready: ready}
 	done := make(chan error, 1)
-	ctx, cancel := context.WithTimeout(ctx, mergeRefTimeout)
+	ctx, cancel := context.WithTimeout(ctx, refUpdateTimeout)
 	defer cancel()
 	go func() {
 		// Keep the head locked until the target update returns, even if the
 		// caller cancels. EOF aborts the verify-only transaction.
-		result, err := r.runRefUpdate(context.WithoutCancel(ctx), update.HeadRepositoryPath, input, output, 2*mergeRefTimeout, true)
-		if err != nil {
-			err = mergeRefUpdateError(result, err, "", update.HeadRef)
-		}
-		done <- err
+		result, err := r.runRefUpdate(context.WithoutCancel(ctx), update.HeadRepositoryPath, input, output, 2*refUpdateTimeout, true)
+		done <- mergeHeadRefError(refUpdateError(result, err), head.Ref)
 	}()
 	select {
 	case <-ready:
-		err = r.refuseSymbolicMergeRef(ctx, update.HeadRepositoryPath, update.HeadRef, true, true)
+		err = mergeHeadRefError(r.refuseSymbolicRef(ctx, update.HeadRepositoryPath, head.Ref, true), head.Ref)
 		if err == nil {
-			var result Result
-			result, err = r.runRefUpdate(ctx, update.RepositoryPath, strings.NewReader(setBase), nil, mergeRefTimeout, true)
-			if err != nil {
-				err = mergeRefUpdateError(result, err, update.BaseRef, "")
-			}
+			err = r.updateRefs(ctx, update.RepositoryPath, []RefUpdate{base}, true)
 		}
 	case err = <-done:
 		if err == nil {
@@ -339,15 +268,7 @@ func (r *Runner) MergeCommitReachable(ctx context.Context, path, targetOID, merg
 }
 
 func mergeBranchRef(ref string) bool {
-	if !strings.HasPrefix(ref, "refs/heads/") || strings.ContainsAny(ref, "~^@") || ValidateRevision(ref) != nil {
-		return false
-	}
-	for _, component := range strings.Split(ref, "/") {
-		if strings.HasPrefix(component, ".") || strings.HasSuffix(component, ".lock") {
-			return false
-		}
-	}
-	return !strings.HasSuffix(ref, ".")
+	return strings.HasPrefix(ref, "refs/heads/") && validUpdateRef(ref)
 }
 
 func (r *Runner) copyMergeHead(ctx context.Context, req MergeCommitRequest) error {

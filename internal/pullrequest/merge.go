@@ -26,6 +26,7 @@ var (
 	ErrAlreadyMerged          = errors.New("the pull request is already merged")
 	ErrBaseRefMoved           = errors.New("the pull-request base branch moved")
 	ErrHeadRefMoved           = errors.New("the pull-request head branch moved")
+	ErrMergeTargetMismatch    = errors.New("the target branch does not match the recorded merge result")
 	ErrIdenticalMergeTips     = errors.New("the pull-request branches point to the same commit")
 	ErrMergeConflict          = platformgit.ErrMergeConflict
 	ErrNoRebaseCommits        = platformgit.ErrNoRebaseCommits
@@ -231,7 +232,15 @@ func (s *MergeService) Merge(ctx context.Context, input MergeInput) (PullRequest
 				}
 				return false, nil
 			}
-			return err == nil, err
+			if err != nil {
+				return false, err
+			}
+			// Keep the journal if publication cannot be confirmed. Reconciliation
+			// can distinguish a later push containing the merge from a lost tip.
+			if err := verifyMergeBranch(ctx, s.runner, basePath, baseBranch, pending.CommitOID, ErrMergeTargetMismatch); err != nil {
+				return false, err
+			}
+			return true, nil
 		})
 	if err != nil {
 		if errors.Is(err, ErrAlreadyMerged) || errors.Is(err, ErrConflict) {

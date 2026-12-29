@@ -98,30 +98,27 @@ func TestMergeRefMovedAfterVerification(t *testing.T) {
 		fork, head bool
 		deleted    bool
 	}{
-		{name: "base pushed"},
 		{name: "base deleted", deleted: true},
-		{name: "head pushed", head: true},
-		{name: "fork head pushed", fork: true, head: true},
+		{name: "head force-pushed", head: true},
+		{name: "fork head force-pushed", fork: true, head: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newMergeFixture(t, tc.fork, false)
-			target := f.git.base
+			var pushedHead string
 			want := ErrBaseRefMoved
 			f.runner.beforeUpdate = func() {
+				// Check the expected head in the ref transaction (or under the
+				// fork ref lock), after the service's initial verification.
 				if tc.head {
-					commitFixture(t, f.git.binary, f.git.headPath, "feature", "head pushed\n", f.git.head)
-					return
-				}
-				if tc.deleted {
+					pushedHead = commitFixture(t, f.git.binary, f.git.headPath, "feature", "head force-pushed\n", f.git.common)
+				} else {
 					f.git.git(t, f.git.basePath, "", "update-ref", "-d", "refs/heads/main", f.git.base)
-					return
 				}
-				target = commitFixture(t, f.git.binary, f.git.basePath, "main", "base pushed\n", f.git.base)
 			}
 			if tc.head {
 				want = ErrHeadRefMoved
 			}
-			if _, err := f.service.Merge(context.Background(), f.input); !errors.Is(err, want) {
+			if _, err := f.service.Merge(t.Context(), f.input); !errors.Is(err, want) {
 				t.Fatalf("merge = %v, want %v", err, want)
 			}
 			if tc.deleted {
@@ -129,13 +126,80 @@ func TestMergeRefMovedAfterVerification(t *testing.T) {
 					t.Fatalf("deleted base reappeared as %s", target)
 				}
 			} else {
-				f.git.assertTarget(t, target)
+				f.git.assertTarget(t, f.git.base)
+				if got := revParseRef(t, f.git.binary, f.git.headPath, "feature"); got != pushedHead {
+					t.Fatalf("head = %s, want %s", got, pushedHead)
+				}
 			}
-			if f.store.pr.State != StateOpen || f.store.pr.mergePending {
+			if f.store.pr.State != StateOpen || f.store.pr.mergePending || f.store.pr.MergeCommitOID != "" {
 				t.Fatalf("stored pull request after refusal = %+v", f.store.pr)
 			}
 		})
 	}
+}
+
+func TestMergeRetryAfterBasePush(t *testing.T) {
+	f := newMergeFixture(t, false, false)
+	ctx := t.Context()
+	var pushed string
+	// The fixture moves the real target ref after verification. The
+	// expected-old check in Git must refuse to overwrite the pushed commit.
+	f.runner.beforeUpdate = func() {
+		pushed = commitFixture(t, f.git.binary, f.git.basePath, "main", "base pushed\n", f.git.base)
+	}
+	if _, err := f.service.Merge(ctx, f.input); !errors.Is(err, ErrBaseRefMoved) {
+		t.Fatalf("raced merge = %v, want %v", err, ErrBaseRefMoved)
+	}
+	f.git.assertTarget(t, pushed)
+	if f.store.pr.State != StateOpen || f.store.pr.mergePending || f.store.pr.MergeCommitOID != "" || f.store.pr.Version != 1 {
+		t.Fatalf("stored pull request after refusal = %+v", f.store.pr)
+	}
+
+	f.runner.beforeUpdate = nil
+	if _, err := f.service.Merge(ctx, f.input); !errors.Is(err, ErrBaseRefMoved) || f.runner.updates != 1 {
+		t.Fatalf("retry with stale comparison = %v, ref update calls = %d", err, f.runner.updates)
+	}
+	comparisons := NewComparisonService(f.access, f.runner, f.git.layout)
+	lifecycleStore := newLifecycleStoreFake()
+	lifecycleStore.rows[f.input.Number] = f.store.pr
+	lifecycle := NewLifecycleService(f.access, lifecycleStore, comparisons)
+	refreshed, err := lifecycle.SynchronizeComparison(ctx, RefreshComparisonInput{
+		Actor: f.input.Actor, RepositoryID: f.input.RepositoryID, Number: f.input.Number,
+	})
+	if err != nil || refreshed.ResolvedBaseOID != pushed || refreshed.ResolvedHeadOID != f.git.head || refreshed.Version != 2 {
+		t.Fatalf("refreshed pull request = %+v, %v", refreshed, err)
+	}
+	f.store.pr = refreshed
+	merged, err := f.service.Merge(ctx, f.input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.git.base = pushed
+	f.git.assertMerged(t, merged, f.input)
+}
+
+func TestMergeTargetMismatchAfterPublication(t *testing.T) {
+	f := newMergeFixture(t, false, false)
+	ctx := t.Context()
+	var pushed string
+	f.runner.afterUpdate = func() {
+		// A fast-forward preserves the published merge in history while
+		// making the target tip differ from the journaled result.
+		pushed = commitFixture(t, f.git.binary, f.git.basePath, "main", "base pushed after publication\n", f.store.attempt.CommitOID)
+	}
+	if _, err := f.service.Merge(ctx, f.input); !errors.Is(err, ErrMergeTargetMismatch) || !errors.Is(err, ErrMergePending) {
+		t.Fatalf("merge = %v, want %v with %v", err, ErrMergeTargetMismatch, ErrMergePending)
+	}
+	f.git.assertTarget(t, pushed)
+	if f.store.pr.State != StateOpen || !f.store.pr.mergePending || f.store.pr.MergeCommitOID != "" || f.store.attempt.CommitOID == "" {
+		t.Fatalf("pull request after target mismatch = %+v, attempt = %+v", f.store.pr, f.store.attempt)
+	}
+	journaled := f.store.attempt.CommitOID
+	pr, err := f.service.ReconcileMerge(ctx, GetInput{Actor: f.input.Actor, RepositoryID: f.input.RepositoryID, Number: f.input.Number})
+	if err != nil || pr.State != StateMerged || pr.MergeCommitOID != journaled || f.runner.updates != 1 {
+		t.Fatalf("reconciled pull request = %+v, ref update calls = %d, err = %v", pr, f.runner.updates, err)
+	}
+	f.git.assertTarget(t, pushed)
 }
 
 func TestMergeConflictLeavesTargetUntouched(t *testing.T) {
@@ -389,8 +453,8 @@ func (f mergeGitFixture) assertMerged(t *testing.T, pr PullRequest, input MergeI
 
 type mergeTestRunner struct {
 	*platformgit.Runner
-	afterCreate, beforeUpdate func()
-	updates                   int
+	afterCreate, beforeUpdate, afterUpdate func()
+	updates                                int
 }
 
 func (r *mergeTestRunner) CreateMergeCommit(ctx context.Context, req platformgit.MergeCommitRequest) (string, error) {
@@ -406,7 +470,11 @@ func (r *mergeTestRunner) UpdateMergeRef(ctx context.Context, req platformgit.Me
 	if r.beforeUpdate != nil {
 		r.beforeUpdate()
 	}
-	return r.Runner.UpdateMergeRef(ctx, req)
+	err := r.Runner.UpdateMergeRef(ctx, req)
+	if err == nil && r.afterUpdate != nil {
+		r.afterUpdate()
+	}
+	return err
 }
 
 type mergeTestStore struct {
