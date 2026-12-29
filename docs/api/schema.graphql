@@ -1,0 +1,120 @@
+"""GitNest's query-only GraphQL surface. Introspection is disabled by default in production."""
+schema { query: Query }
+
+type Query {
+  viewer: User
+  user(login: String!): User
+  organization(login: String!): Organization
+  repository(owner: String!, name: String!): Repository
+  issue(owner: String!, name: String!, number: Int!): Issue
+  pullRequest(owner: String!, name: String!, number: Int!): PullRequest
+  search(query: String!, first: Int, after: String): SearchConnection!
+}
+
+type User {
+  id: ID!
+  login: String!
+  username: String!
+  email: String!
+  status: String!
+  isAdmin: Boolean!
+  createdAt: String!
+  repositories(first: Int, after: String): RepositoryConnection!
+}
+
+type Organization {
+  id: ID!
+  login: String!
+  name: String!
+  description: String!
+  bio: String!
+  avatarUrl: String!
+  location: String!
+  website: String!
+  repositories(first: Int, after: String): RepositoryConnection!
+}
+
+type Repository {
+  id: ID!
+  name: String!
+  nameWithOwner: String!
+  fullName: String!
+  description: String!
+  isPrivate: Boolean!
+  private: Boolean!
+  isArchived: Boolean!
+  archived: Boolean!
+  defaultBranch: Branch
+  viewerPermission: String
+  permission: String
+  issues(first: Int, after: String): IssueConnection!
+  pullRequests(first: Int, after: String): PullRequestConnection!
+}
+
+type Branch { name: String! }
+
+type Issue {
+  id: ID!
+  number: Int!
+  title: String!
+  body: String!
+  state: String!
+  author: User
+  user: User
+  repository: Repository!
+  createdAt: String!
+  updatedAt: String!
+  closedAt: String
+}
+
+type PullRequest {
+  id: ID!
+  number: Int!
+  title: String!
+  body: String!
+  state: String!
+  isDraft: Boolean!
+  draft: Boolean!
+  author: User
+  user: User
+  repository: Repository!
+  createdAt: String!
+  updatedAt: String!
+  closedAt: String
+}
+
+type RepositoryConnection {
+  nodes: [Repository!]!
+  edges: [RepositoryEdge!]!
+  pageInfo: PageInfo!
+}
+type RepositoryEdge { cursor: String!, node: Repository }
+
+type IssueConnection {
+  nodes: [Issue!]!
+  edges: [IssueEdge!]!
+  pageInfo: PageInfo!
+}
+type IssueEdge { cursor: String!, node: Issue }
+
+type PullRequestConnection {
+  nodes: [PullRequest!]!
+  edges: [PullRequestEdge!]!
+  pageInfo: PageInfo!
+}
+type PullRequestEdge { cursor: String!, node: PullRequest }
+
+type SearchConnection {
+  nodes: [Repository!]!
+  edges: [SearchEdge!]!
+  pageInfo: PageInfo!
+}
+type SearchEdge { cursor: String!, node: Repository }
+
+type PageInfo {
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+  startCursor: String
+  endCursor: String
+}
+
