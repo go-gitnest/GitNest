@@ -466,7 +466,7 @@ func loadDiffVersion(ctx context.Context, queryer diffVersionQueryer, id *string
 // An outdated thread stays historical if the same text later reappears.
 func updateReviewThreadFreshness(ctx context.Context, tx *sql.Tx, pullRequestID string, comparison Comparison) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, file_path, side, line, anchor_fingerprint
+		SELECT id, file_path, side, line, COALESCE(start_line, 0), anchor_fingerprint
 		FROM review_threads WHERE pull_request_id = $1 AND NOT outdated`, pullRequestID)
 	if err != nil {
 		return fmt.Errorf("read review thread anchors for diff update: %w", err)
@@ -479,7 +479,7 @@ func updateReviewThreadFreshness(ctx context.Context, tx *sql.Tx, pullRequestID 
 	anchors := []anchorRow{}
 	for rows.Next() {
 		var anchor anchorRow
-		if err := rows.Scan(&anchor.id, &anchor.anchor.FilePath, &anchor.anchor.Side, &anchor.anchor.Line, &anchor.fingerprint); err != nil {
+		if err := rows.Scan(&anchor.id, &anchor.anchor.FilePath, &anchor.anchor.Side, &anchor.anchor.Line, &anchor.anchor.StartLine, &anchor.fingerprint); err != nil {
 			_ = rows.Close()
 			return fmt.Errorf("read review thread anchor for diff update: %w", err)
 		}

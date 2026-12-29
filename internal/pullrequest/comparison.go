@@ -107,6 +107,8 @@ type CompareInput struct {
 	// needed by the comparison itself.
 	PullRequestID string
 	Limits        platformgit.DiffLimits
+	// ReadOnly bypasses the optional comparison store for preview reads.
+	ReadOnly bool
 }
 
 // Comparison is the immutable result of resolving and comparing two branch
@@ -225,7 +227,7 @@ func (s *Service) Compare(ctx context.Context, input CompareInput) (Comparison, 
 		Truncated:        diff.Truncated,
 	}
 	comparison.PatchFingerprint = comparisonPatchFingerprint(comparison)
-	if s.store != nil {
+	if s.store != nil && !input.ReadOnly {
 		if err := s.store.SaveComparison(ctx, comparison); err != nil {
 			return Comparison{}, err
 		}

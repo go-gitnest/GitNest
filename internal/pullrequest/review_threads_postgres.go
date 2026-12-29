@@ -11,7 +11,7 @@ var _ ReviewThreadStore = (*PostgresStore)(nil)
 
 const reviewThreadReadColumns = `review_threads.id, review_threads.pull_request_id,
 	review_threads.file_path, review_threads.side, review_threads.line, review_threads.head_oid,
-	review_threads.anchor_fingerprint,
+	COALESCE(review_threads.start_line, 0), review_threads.anchor_fingerprint,
 	review_threads.created_at, review_threads.resolved_at, COALESCE(review_threads.resolved_by::text, ''),
 	COALESCE(review_threads.diff_version_id::text, ''), review_threads.outdated`
 
@@ -22,7 +22,7 @@ const reviewCommentReadColumns = `review_comments.id, review_comments.thread_id,
 
 func reviewThreadFields(thread *ReviewThread) []any {
 	return []any{&thread.ID, &thread.PullRequestID, &thread.Anchor.FilePath, &thread.Anchor.Side,
-		&thread.Anchor.Line, &thread.Anchor.HeadOID, &thread.AnchorFingerprint,
+		&thread.Anchor.Line, &thread.Anchor.HeadOID, &thread.Anchor.StartLine, &thread.AnchorFingerprint,
 		&thread.CreatedAt, &thread.ResolvedAt, &thread.ResolvedBy,
 		&thread.DiffVersionID, &thread.Outdated}
 }
@@ -71,10 +71,10 @@ func (s *PostgresStore) CreateReviewThread(ctx context.Context, input StoreCreat
 	}
 	var thread ReviewThread
 	if err := tx.QueryRowContext(ctx, `
-		INSERT INTO review_threads (id, pull_request_id, file_path, side, line, head_oid, anchor_fingerprint, diff_version_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, '')::uuid) RETURNING `+reviewThreadReadColumns,
+		INSERT INTO review_threads (id, pull_request_id, file_path, side, line, head_oid, anchor_fingerprint, diff_version_id, start_line)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, '')::uuid, NULLIF($9, 0)) RETURNING `+reviewThreadReadColumns,
 		input.ThreadID, input.PullRequestID, input.Anchor.FilePath, string(input.Anchor.Side), input.Anchor.Line,
-		input.Anchor.HeadOID, input.AnchorFingerprint, diffVersionID).Scan(reviewThreadFields(&thread)...); err != nil {
+		input.Anchor.HeadOID, input.AnchorFingerprint, diffVersionID, input.Anchor.StartLine).Scan(reviewThreadFields(&thread)...); err != nil {
 		return ReviewThread{}, fmt.Errorf("insert review thread: %w", err)
 	}
 	if thread.DiffVersionID != "" {

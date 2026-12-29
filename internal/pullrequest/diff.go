@@ -42,6 +42,11 @@ type DiffRevision struct {
 	PatchFingerprint string `json:"patch_fingerprint,omitempty"`
 }
 
+func currentDiffRevision(pr PullRequest) DiffRevision {
+	return DiffRevision{ID: pr.DiffVersionID, BaseOID: pr.ResolvedBaseOID, HeadOID: pr.ResolvedHeadOID,
+		PatchFingerprint: pr.CurrentDiffVersion.PatchFingerprint}
+}
+
 func (revision DiffRevision) matches(expected DiffRevision) bool {
 	return revision.BaseOID == expected.BaseOID && revision.HeadOID == expected.HeadOID &&
 		(expected.ID == "" || revision.ID == expected.ID) &&
@@ -170,8 +175,7 @@ func (s *DiffService) authorizedRequest(ctx context.Context, input GetInput, ver
 	if err != nil {
 		return platformgit.DiffRequest{}, DiffRevision{}, ErrComparisonUnavailable
 	}
-	revision := DiffRevision{ID: pr.DiffVersionID, BaseOID: pr.ResolvedBaseOID, HeadOID: pr.ResolvedHeadOID,
-		PatchFingerprint: pr.CurrentDiffVersion.PatchFingerprint}
+	revision := currentDiffRevision(pr)
 	if versionID != "" && versionID != pr.DiffVersionID {
 		store, ok := s.store.(DiffVersionStore)
 		if !ok {

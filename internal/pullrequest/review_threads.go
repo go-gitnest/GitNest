@@ -23,7 +23,7 @@ const (
 
 var (
 	ErrAnonymousReviewComment = errors.New("changing a review thread requires a signed-in account")
-	ErrInvalidReviewAnchor    = errors.New("a review anchor requires a repository-relative path, a diff side, a positive line number, and a head object ID")
+	ErrInvalidReviewAnchor    = errors.New("a review anchor requires a repository-relative path, a diff side, a positive line or line range, and a head object ID")
 	ErrInvalidReviewComment   = errors.New("a review comment must contain valid UTF-8 text without NUL and at most 65536 characters")
 	ErrReviewCommentDeleted   = errors.New("the review comment has been deleted")
 	errReviewThreadStore      = errors.New("pull-request review thread store is not configured")
@@ -34,13 +34,22 @@ const (
 	actionThreadUnresolved = "pull_request.thread_unresolved"
 )
 
-// ReviewAnchor identifies a line on the left (old) or right (new) side of the
-// diff. HeadOID identifies the head shown when the thread was started.
+// ReviewAnchor identifies an inclusive range on the left (old) or right (new)
+// side of the diff. A zero StartLine anchors just Line. HeadOID identifies the
+// head shown when the thread was started.
 type ReviewAnchor struct {
-	FilePath string
-	Side     DiffSide
-	Line     int
-	HeadOID  string
+	FilePath  string
+	Side      DiffSide
+	StartLine int `json:",omitempty"`
+	Line      int
+	HeadOID   string
+}
+
+func (a ReviewAnchor) firstLine() int {
+	if a.StartLine == 0 {
+		return a.Line
+	}
+	return a.StartLine
 }
 
 type ReviewThread struct {
@@ -373,7 +382,8 @@ func (s *LifecycleService) authorizeReviewCommentChange(ctx context.Context, act
 
 func (a ReviewAnchor) valid() bool {
 	return a.HeadOID != "" && (a.Side == DiffSideLeft || a.Side == DiffSideRight) &&
-		a.Line > 0 && a.Line <= math.MaxInt32 && validReviewAnchorPath(a.FilePath)
+		a.Line > 0 && a.Line <= math.MaxInt32 && a.StartLine >= 0 && a.StartLine <= a.Line &&
+		validReviewAnchorPath(a.FilePath)
 }
 
 func validReviewAnchorPath(name string) bool {
