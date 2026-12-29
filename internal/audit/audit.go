@@ -159,6 +159,13 @@ const (
 	ActionPullRequestMerged         = "pull_request.merged"
 	// Review submission is part of the phase-3 pull-request timeline.
 	ActionPullRequestReviewSubmitted = "pull_request.review_submitted"
+	ActionMergeQueueEntryAdded       = "merge_queue.entry_added"
+	ActionMergeQueueEntryRemoved     = "merge_queue.entry_removed"
+	// Auto-merge intent changes. Removal by the worker (merged, stale, or
+	// otherwise terminal) reuses the disabled type with the reason in the
+	// detail, so one query finds every way an intent ended.
+	ActionAutoMergeEnabled  = "pull_request.auto_merge_enabled"
+	ActionAutoMergeDisabled = "pull_request.auto_merge_disabled"
 )
 
 // ActorKind is the kind of principal that acted.
@@ -223,7 +230,9 @@ const (
 	// SubjectPullRequest is one pull request.
 	SubjectPullRequest = "pull_request"
 	// SubjectReview is one submitted review.
-	SubjectReview = "review"
+	SubjectReview          = "review"
+	SubjectMergeQueueEntry = "merge_queue_entry"
+	SubjectAutoMerge       = "auto_merge_request"
 )
 
 // Event is one record.

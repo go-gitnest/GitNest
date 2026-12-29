@@ -173,8 +173,15 @@ func (s *PostgresStore) CompleteMerge(ctx context.Context, repositoryID string, 
 			}
 			return PullRequest{}, ErrConflict
 		}
-	} else {
+	}
+	var refusal error
+	if pr.mergePending {
 		pr, err = s.completePendingMerge(ctx, tx, pr, attemptID, publish)
+		if errors.Is(err, errScheduledMergeChanged) {
+			// The automation guard refused publication and cleared the
+			// journal; commit that clearing, then report the refusal.
+			refusal, err = err, nil
+		}
 		if err != nil {
 			return PullRequest{}, err
 		}
@@ -185,6 +192,10 @@ func (s *PostgresStore) CompleteMerge(ctx context.Context, repositoryID string, 
 	pr.DiffVersion = pr.CurrentDiffVersion
 	if err := tx.Commit(); err != nil {
 		return PullRequest{}, fmt.Errorf("commit merge completion: %w", err)
+	}
+	if refusal != nil {
+		// The refusal cleared the journal in the committed transaction.
+		return PullRequest{}, refusal
 	}
 	return pr, nil
 }
@@ -225,6 +236,24 @@ func (s *PostgresStore) completePendingMerge(ctx context.Context, tx *sql.Tx, pr
 		}
 		access = repository.NewService(repository.NewPostgresStore(s.db).WithAccessTransaction(tx)).
 			WithOrganizationAccess(organizations.NewService(organizations.NewPostgresStore(s.db).WithAccessTransaction(tx)))
+		if attempt.ScheduledMerge != nil {
+			active, err := scheduledMergeActive(ctx, tx, pr.ID, *attempt.ScheduledMerge)
+			if err != nil {
+				return PullRequest{}, err
+			}
+			if !active {
+				// Auto-merge was disabled or replaced, or the queue entry
+				// was removed, after the worker journaled this attempt.
+				// Clear the journal and refuse before any Git write. The
+				// row lock taken by the guard serializes this check with
+				// the disable, so the two cannot both win.
+				if _, err := tx.ExecContext(ctx, `UPDATE pull_requests SET pending_merge = NULL WHERE id = $1`, pr.ID); err != nil {
+					return PullRequest{}, fmt.Errorf("clear pending merge: %w", err)
+				}
+				pr.mergePending = false
+				return pr, errScheduledMergeChanged
+			}
+		}
 	}
 	published, err := publish(access, pr, attempt, snapshot, methods)
 	if err != nil {
