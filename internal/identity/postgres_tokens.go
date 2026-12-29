@@ -73,6 +73,19 @@ func (s *PostgresStore) CreateToken(ctx context.Context, token NewTokenRecord) (
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Owner selectors are polymorphic. A deleted owner can no longer match a
+	// resource, and creation must still reject a nonexistent owner.
+	if err := validateTokenOwner(ctx, tx, token.SelectorOwnerID); err != nil {
+		return Token{}, err
+	}
+	for _, grant := range token.Permissions {
+		if grant.OwnerID != token.SelectorOwnerID {
+			if err := validateTokenOwner(ctx, tx, grant.OwnerID); err != nil {
+				return Token{}, err
+			}
+		}
+	}
+
 	var created Token
 	var scopes string
 	var kind string
@@ -114,6 +127,23 @@ func (s *PostgresStore) CreateToken(ctx context.Context, token NewTokenRecord) (
 		return Token{}, fmt.Errorf("commit the token creation: %w", err)
 	}
 	return created, nil
+}
+
+func validateTokenOwner(ctx context.Context, tx *sql.Tx, id string) error {
+	if id == "" {
+		return nil
+	}
+	var found bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM users WHERE id = $1)
+		    OR EXISTS (SELECT 1 FROM organizations WHERE id = $1) AS owner_exists`, id).Scan(&found)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("%w: the selected owner does not exist", ErrInvalidTokenRequest)
+	}
+	return nil
 }
 
 // FindTokenByHash resolves a presented token to its account.

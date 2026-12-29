@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-gitnest/GitNest/internal/identity"
 	"github.com/go-gitnest/GitNest/internal/platform/ratelimit"
 )
 
@@ -41,6 +42,9 @@ func RateLimit(service *ratelimit.Service, classify RateLimitClassifier, next ht
 			}
 			if value == "" {
 				return "", ratelimit.Unauthenticated
+			}
+			if identity.IsInstallationAccessToken(value) {
+				return value, ratelimit.AppInstallation
 			}
 			return value, ratelimit.Authenticated
 		}

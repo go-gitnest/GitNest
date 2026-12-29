@@ -85,10 +85,14 @@ func (a *App) Run(ctx context.Context) error {
 	// an access question — this transport today, others later — gets the same
 	// answer from the same code.
 	identityStore := identity.NewPostgresStore(db.DB)
+	oauth := identity.NewOAuthService(identityStore)
+	apps := identity.NewAppService(identityStore)
 	accounts := identity.NewService(identityStore, identity.Argon2idHasher{}).
-		WithThrottling(identity.DefaultLoginFailureLimit, identity.DefaultInvitationFailureLimit)
+		WithThrottling(identity.DefaultLoginFailureLimit, identity.DefaultInvitationFailureLimit).
+		WithAppCredentials(oauth, apps)
 	api.RegisterAccounts(mux, accounts, a.config.PublicURL)
 	api.RegisterTokens(mux, accounts, accounts)
+	api.RegisterOAuth(mux, accounts, accounts, oauth)
 	sshKeys := identity.NewSSHKeyService(identityStore)
 	api.RegisterSSHKeys(mux, accounts, sshKeys)
 
@@ -112,6 +116,7 @@ func (a *App) Run(ctx context.Context) error {
 	repositories := repository.NewService(repositoryStore).
 		WithOrganizationAccess(organizationService).
 		WithTemplateStorage(layout)
+	api.RegisterGitHubApps(mux, accounts, apps, repositories)
 	owners := ownerLookup{accounts: accounts, orgs: organizationService}
 	// The LFS staging sweep is the other half of the same rule: T-C5 requires that
 	// temporary data be removed "on success, failure, cancellation, and process

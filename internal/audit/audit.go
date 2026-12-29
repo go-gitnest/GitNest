@@ -159,6 +159,22 @@ const (
 	ActionSSHKeyAdded   = "key.ssh.added"
 	ActionSSHKeyRemoved = "key.ssh.removed"
 
+	ActionOAuthAppCreated             = "oauth_app.created"
+	ActionOAuthAppAuthorized          = "oauth_app.authorized"
+	ActionOAuthAuthorizationRevoked   = "oauth_app.authorization_revoked"
+	ActionOAuthTokenIssued            = "oauth_app.token_issued"
+	ActionOAuthTokenRefreshed         = "oauth_app.token_refreshed"
+	ActionOAuthTokenRevoked           = "oauth_app.token_revoked"
+	ActionAppCreated                  = "app.created"
+	ActionAppPrivateKeyGenerated      = "app.private_key_generated"
+	ActionAppInstalled                = "app.installed"
+	ActionAppSuspended                = "app.suspended"
+	ActionAppUnsuspended              = "app.unsuspended"
+	ActionAppUninstalled              = "app.uninstalled"
+	ActionAppInstallationReposChanged = "app.installation_repositories_changed"
+	ActionAppTokenIssued              = "app.token_issued"
+	ActionAppInstallationTokenRevoked = "app.installation_token_revoked"
+
 	// Pull-request lifecycle records. The event catalogue currently names the
 	// merge event, while lifecycle timeline entries also need the transitions
 	// that happen before a merge.
@@ -190,7 +206,10 @@ const (
 	// ActorSystem is the instance acting on its own, such as a scheduled job.
 	ActorSystem ActorKind = "system"
 	// ActorAnonymous is a caller with no credential whose attempt was recorded.
-	ActorAnonymous ActorKind = "anonymous"
+	ActorAnonymous    ActorKind = "anonymous"
+	ActorOAuthApp     ActorKind = "oauth_app"
+	ActorGitHubApp    ActorKind = "github_app"
+	ActorInstallation ActorKind = "installation"
 )
 
 // ScopeType is what a record is about.
@@ -300,7 +319,7 @@ func (e Event) Validate() error {
 		if e.ActorID == "" {
 			return errors.New("an audit record with an account actor needs the account")
 		}
-	case ActorSystem, ActorAnonymous:
+	case ActorSystem, ActorAnonymous, ActorOAuthApp, ActorGitHubApp, ActorInstallation:
 		if e.ActorID != "" {
 			return errors.New("an audit record without an account actor must not name one")
 		}

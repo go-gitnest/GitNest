@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/go-gitnest/GitNest/internal/identity"
+	"github.com/go-gitnest/GitNest/internal/permission"
 	"github.com/go-gitnest/GitNest/internal/repository"
 	"github.com/google/uuid"
 )
@@ -269,17 +270,30 @@ func (s *Service) require(ctx context.Context, actor repository.Principal, orgID
 	if actor.IsAnonymous() {
 		return ErrNotFound
 	}
-	role, found, err := s.store.Membership(ctx, orgID, actor.UserID)
-	if err != nil {
-		return err
+	var level repository.Level
+	if actor.UserID != "" {
+		resolved, found, err := s.RepositoryLevel(ctx, orgID, actor.UserID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return ErrNotFound
+		}
+		level = resolved
 	}
-	if !found {
+	need := repository.LevelRead
+	if required == RoleOwner {
+		need = repository.LevelOwner
+	}
+	decision := repository.Authorize(actor, repository.AuthorizationTarget{OrganizationID: orgID},
+		permission.Organization, need, level)
+	if decision.Allowed {
+		return nil
+	}
+	if decision.Level == repository.LevelNone && actor.UserID == "" {
 		return ErrNotFound
 	}
-	if required == RoleOwner && role != RoleOwner {
-		return ErrForbidden
-	}
-	return nil
+	return ErrForbidden
 }
 
 // RepositoryLevel implements repository.OrganizationAccess. Membership is

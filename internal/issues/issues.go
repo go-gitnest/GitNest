@@ -152,15 +152,17 @@ type Issue struct {
 	Body   string
 	// AuthorID is empty when the author's account has been deleted. The issue survives its
 	// author, and the ledger still names who acted.
-	AuthorID string
+	AuthorID    string
+	AuthorAppID string
 	// AuthorName is the author's current username, empty when there is no author because the
 	// account was deleted.
 	AuthorName string
 	State      State
 	// ClosedAt and ClosedBy describe the close that is in force, so a reopened-then-closed
 	// issue reports the later close. Every transition is in the ledger.
-	ClosedAt *time.Time
-	ClosedBy string
+	ClosedAt      *time.Time
+	ClosedBy      string
+	ClosedByAppID string
 	// ClosedByName is the closer's current username, on the same terms as AuthorName.
 	ClosedByName string
 	// CreatedAt never changes; UpdatedAt is set by the database on every write.

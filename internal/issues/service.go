@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/go-gitnest/GitNest/internal/permission"
 	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
 	"github.com/go-gitnest/GitNest/internal/tasks"
@@ -94,6 +95,7 @@ type StoreCreate struct {
 	Title        string
 	Body         string
 	AuthorID     string
+	AuthorAppID  string
 	Links        references.Links
 	// TemplateAssignees are usernames an issue template suggested. The store
 	// assigns the eligible ones in the creating transaction and skips the
@@ -160,8 +162,9 @@ type StoreSetState struct {
 	// Expect is the state the caller believes the issue is in, checked in the same
 	// statement that writes, so a close of an already-closed issue is refused rather than
 	// recorded as a change.
-	Expect State
-	Event  audit.Event
+	Expect        State
+	ClosedByAppID string
+	Event         audit.Event
 }
 
 // StoreDelete removes an issue.
@@ -234,7 +237,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Issue, error) 
 	if err != nil {
 		return Issue{}, err
 	}
-	if _, _, err := s.require(ctx, input.Actor, input.RepositoryID, repository.LevelRead); err != nil {
+	if _, _, err := s.requireIssue(ctx, input.Actor, input.RepositoryID, repository.LevelWrite, repository.LevelRead); err != nil {
 		return Issue{}, err
 	}
 
@@ -255,7 +258,10 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Issue, error) 
 	event := s.event(input.Actor, audit.ActionIssueCreated, input.Request)
 	event.ScopeID = id
 	event.SubjectID = id
-	event.Detail = map[string]any{"title": title, "state": string(StateOpen), "repository_id": input.RepositoryID}
+	event.Detail["title"] = title
+	event.Detail["state"] = string(StateOpen)
+	event.Detail["repository_id"] = input.RepositoryID
+	appID, _ := input.Actor.ApplicationAuthor()
 
 	assignEvent := s.event(input.Actor, audit.ActionIssueAssigned, input.Request)
 	return s.store.Create(ctx, StoreCreate{
@@ -264,6 +270,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Issue, error) 
 		Title:             title,
 		Body:              body,
 		AuthorID:          input.Actor.UserID,
+		AuthorAppID:       appID,
 		Links:             links,
 		TemplateAssignees: dedupeUsernames(input.TemplateAssignees),
 		AssignEvent:       assignEvent,
@@ -499,14 +506,17 @@ func (s *Service) transition(ctx context.Context, t transition) (Issue, error) {
 	event := s.event(t.actor, t.action, t.request)
 	event.ScopeID = issue.ID
 	event.SubjectID = issue.ID
-	event.Detail = map[string]any{"state": audit.Change{From: string(t.from), To: string(t.to)}, "repository_id": t.repositoryID}
+	event.Detail["state"] = audit.Change{From: string(t.from), To: string(t.to)}
+	event.Detail["repository_id"] = t.repositoryID
+	appID, _ := t.actor.ApplicationAuthor()
 
 	return s.store.SetState(ctx, StoreSetState{
-		RepositoryID: t.repositoryID,
-		Number:       t.number,
-		State:        t.to,
-		Expect:       t.from,
-		Event:        event,
+		RepositoryID:  t.repositoryID,
+		Number:        t.number,
+		State:         t.to,
+		Expect:        t.from,
+		ClosedByAppID: appID,
+		Event:         event,
 	})
 }
 
@@ -535,7 +545,9 @@ func (s *Service) Delete(ctx context.Context, input DeleteInput) error {
 	event := s.event(input.Actor, audit.ActionIssueDeleted, input.Request)
 	event.ScopeID = issue.ID
 	event.SubjectID = issue.ID
-	event.Detail = map[string]any{"number": issue.Number, "title": issue.Title, "repository_id": input.RepositoryID}
+	event.Detail["number"] = issue.Number
+	event.Detail["title"] = issue.Title
+	event.Detail["repository_id"] = input.RepositoryID
 
 	return s.store.Delete(ctx, StoreDelete{
 		RepositoryID: input.RepositoryID, Number: input.Number, Event: event,
@@ -562,10 +574,16 @@ func (s *Service) authorizeChange(ctx context.Context, actor repository.Principa
 
 	// Write permission, or being the author. The author allowance is scoped to this issue,
 	// so it confers nothing repository-wide.
-	if level.Allows(repository.LevelWrite) || issue.AuthoredBy(actor.UserID) {
-		return issue, level, nil
+	appID, _ := actor.ApplicationAuthor()
+	if issue.AuthoredBy(actor.UserID) || (appID != "" && issue.AuthorAppID == appID) {
+		_, _, err = s.requireIssue(ctx, actor, repositoryID, repository.LevelWrite, repository.LevelRead)
+		return issue, level, err
 	}
-	return Issue{}, level, ErrForbidden
+	if !level.Allows(repository.LevelWrite) {
+		return Issue{}, level, ErrForbidden
+	}
+	_, _, err = s.require(ctx, actor, repositoryID, repository.LevelWrite)
+	return issue, level, err
 }
 
 // require asks the repository service and translates its two refusals.
@@ -584,7 +602,18 @@ func (s *Service) authorizeChange(ctx context.Context, actor repository.Principa
 // Getting the second mapping wrong was a real defect: a delete by a reader reported that the
 // issue did not exist, which is both false and unhelpful.
 func (s *Service) require(ctx context.Context, actor repository.Principal, repositoryID string, required repository.Level) (repository.Repository, repository.Level, error) {
-	found, level, err := s.access.Require(ctx, actor, repositoryID, required)
+	return s.requireIssue(ctx, actor, repositoryID, required, required)
+}
+
+func (s *Service) requireIssue(ctx context.Context, actor repository.Principal, repositoryID string, required, userMinimum repository.Level) (repository.Repository, repository.Level, error) {
+	var found repository.Repository
+	var level repository.Level
+	var err error
+	if access, ok := s.access.(repository.ResourceAccess); ok {
+		found, level, err = access.RequireResource(ctx, actor, repositoryID, permission.Issues, required, userMinimum)
+	} else {
+		found, level, err = s.access.Require(ctx, actor, repositoryID, userMinimum)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, repository.ErrNotFound):
@@ -611,8 +640,12 @@ func (s *Service) event(actor repository.Principal, action string, request audit
 		SubjectType:   audit.SubjectIssue,
 		SourceAddress: request.SourceAddress,
 		UserAgent:     request.UserAgent,
+		Detail:        map[string]any{},
 	}
-	if actor.IsInstanceAdmin {
+	if appID, _ := actor.ApplicationAuthor(); appID != "" {
+		event.ActorKind = audit.ActorInstallation
+		event.Detail["app_id"] = appID
+	} else if actor.IsInstanceAdmin {
 		event.ActorKind = audit.ActorAdmin
 	}
 	return event

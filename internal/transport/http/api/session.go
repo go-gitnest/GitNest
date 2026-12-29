@@ -454,9 +454,16 @@ func WriteValidationError(w http.ResponseWriter, resource string, field string, 
 // same value as a bearer token, so one handler set serves both without either
 // transport having to know about the other.
 func accessToken(r *http.Request) string {
-	if cookie, err := r.Cookie(SessionCookie); err == nil && cookie.Value != "" {
+	if r.Header.Get("Authorization") != "" {
+		return authorizationToken(r)
+	}
+	if cookie, err := r.Cookie(SessionCookie); err == nil {
 		return cookie.Value
 	}
+	return ""
+}
+
+func authorizationToken(r *http.Request) string {
 	header := r.Header.Get("Authorization")
 	if len(header) > 7 {
 		scheme, value, found := strings.Cut(strings.TrimSpace(header), " ")

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/go-gitnest/GitNest/internal/permission"
 	"github.com/google/uuid"
 )
 
@@ -91,6 +92,10 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Repository, er
 	visibility, err := ParseVisibility(string(input.Visibility))
 	if err != nil {
 		return Repository{}, err
+	}
+	if !Authorize(input.Actor, AuthorizationTarget{OwnerID: input.OwnerID, OrganizationID: input.OrganizationID, Visibility: visibility},
+		permission.Contents, LevelWrite, LevelOwner).Allowed {
+		return Repository{}, ErrForbidden
 	}
 	var template Repository
 	if input.TemplateRepositoryID != "" {
@@ -242,49 +247,28 @@ func (s *Service) Permission(ctx context.Context, viewer Principal, repo Reposit
 // gets it: the Git push path, the API, and the rendered pages all reach the
 // repository through this package.
 func (s *Service) Require(ctx context.Context, viewer Principal, repoID string, required Level) (Repository, Level, error) {
-	found, level, err := s.ResolveByID(ctx, viewer, repoID)
-	if err != nil {
-		return Repository{}, LevelNone, err
+	if repoID == "" {
+		return Repository{}, LevelNone, ErrNotFound
 	}
-	return s.enforce(ctx, found, level, required)
+	return s.RequireResource(ctx, viewer, repoID, permission.Contents, required, required)
 }
 
-// ResolveAndRequire resolves a repository by owner and name and enforces a level
-// in one decision.
-//
-// It exists for the transports that hold a name rather than an identifier and
-// need both the row and the decision: the Git transport needs the storage
-// identifier to address the bytes, and it needs the answer to "may this caller
-// do this" from the same call, so the two cannot disagree.
+// ResolveAndRequire shares the named authorization decision with REST and
+// other repository consumers.
 func (s *Service) ResolveAndRequire(ctx context.Context, viewer Principal, ownerID, name string, required Level) (Repository, Level, error) {
-	found, level, err := s.Resolve(ctx, viewer, ownerID, name)
+	if ownerID == "" || name == "" {
+		return Repository{}, LevelNone, ErrNotFound
+	}
+	found, err := s.store.FindByOwnerAndFoldedName(ctx, ownerID, FoldName(name))
 	if errors.Is(err, ErrNotFound) {
-		if orgFound, orgLevel, orgErr := s.ResolveOrganization(ctx, viewer, ownerID, name); orgErr == nil {
-			found, level, err = orgFound, orgLevel, nil
+		if store, ok := s.store.(OrganizationStore); ok {
+			found, err = store.FindByOrganizationAndFoldedName(ctx, ownerID, FoldName(name))
 		}
 	}
 	if err != nil {
 		return Repository{}, LevelNone, err
 	}
-	return s.enforce(ctx, found, level, required)
-}
-
-// enforce applies the level requirement and the archive rule.
-//
-// The archive rule refuses a requirement of exactly LevelWrite, which is what a
-// content change needs: a push, and whatever content API arrives later. Read is
-// unaffected, and so is admin, because an archived repository still has to be
-// administrable — the owner must be able to unarchive it and to manage who may
-// read it. Archiving removes the ability to change content, not the ability to
-// run the repository.
-func (s *Service) enforce(_ context.Context, found Repository, level Level, required Level) (Repository, Level, error) {
-	if !level.Allows(required) {
-		return Repository{}, level, ErrForbidden
-	}
-	if found.Archived && required == LevelWrite {
-		return Repository{}, level, ErrArchived
-	}
-	return found, level, nil
+	return s.requireResource(ctx, viewer, found, permission.Contents, required, required)
 }
 
 // WriteLevel reports the requirement a content change carries.
@@ -321,112 +305,8 @@ func (s *Service) decide(ctx context.Context, viewer Principal, found Repository
 //     callers;
 //  5. anything else is no access.
 func (s *Service) levelFor(ctx context.Context, viewer Principal, found Repository) (Level, error) {
-	level, err := s.levelForSeen(ctx, viewer, found, map[string]bool{})
-	if err != nil {
-		return LevelNone, err
-	}
-	return restrictCredentialLevel(viewer, found, level), nil
-}
-
-// restrictCredentialLevel composes a token grant with the account's ordinary
-// repository access. A credential can reduce a user's level, never increase it.
-// Keeping this in the repository service makes the same decision apply to REST,
-// Git HTTP, and any later transport.
-func restrictCredentialLevel(viewer Principal, found Repository, level Level) Level {
-	if viewer.TokenAuthorization == nil || level == LevelNone {
-		return level
-	}
-	authorization := viewer.TokenAuthorization
-	switch authorization.Kind {
-	case CredentialClassicToken:
-		if tokenHasScope(authorization.Scopes, "repo") {
-			return level
-		}
-		// Public repository reads remain public. A classic token without
-		// repo cannot write through this principal, while public read access
-		// does not require a broader credential scope.
-		if found.Visibility == VisibilityPublic && level >= LevelRead {
-			if level > LevelRead {
-				return LevelRead
-			}
-			return level
-		}
-		return LevelNone
-	case CredentialFineGrainedToken:
-		if !fineGrainedSelectorMatches(viewer, found) {
-			return LevelNone
-		}
-		grant := LevelNone
-		for _, permission := range authorization.Permissions {
-			if permission.Resource != "contents" && permission.Resource != "repository" && permission.Resource != "code" {
-				continue
-			}
-			if permission.RepositoryID != "" && permission.RepositoryID != found.ID {
-				continue
-			}
-			if permission.OwnerID != "" && permission.OwnerID != found.OwnerID && permission.OwnerID != found.OrganizationID {
-				continue
-			}
-			candidate := tokenPermissionLevel(permission.Level)
-			if candidate > grant {
-				grant = candidate
-			}
-		}
-		if grant == LevelNone {
-			return LevelNone
-		}
-		if level > grant {
-			return grant
-		}
-		return level
-	default:
-		return LevelNone
-	}
-}
-
-func tokenHasScope(scopes []string, wanted string) bool {
-	for _, scope := range scopes {
-		if scope == wanted {
-			return true
-		}
-	}
-	return false
-}
-
-func fineGrainedSelectorMatches(viewer Principal, found Repository) bool {
-	if viewer.TokenAuthorization == nil {
-		return false
-	}
-	authorization := viewer.TokenAuthorization
-	switch authorization.Selector {
-	case "all_user_repositories":
-		return found.OrganizationID == "" && found.OwnerID == viewer.UserID
-	case "selected_repositories":
-		for _, permission := range authorization.Permissions {
-			if permission.RepositoryID == found.ID {
-				return true
-			}
-		}
-		return false
-	case "owner":
-		return authorization.SelectorOwnerID != "" &&
-			(found.OwnerID == authorization.SelectorOwnerID || found.OrganizationID == authorization.SelectorOwnerID)
-	default:
-		return false
-	}
-}
-
-func tokenPermissionLevel(level string) Level {
-	switch level {
-	case "admin":
-		return LevelAdmin
-	case "write":
-		return LevelWrite
-	case "read":
-		return LevelRead
-	default:
-		return LevelNone
-	}
+	decision, err := s.Decide(ctx, viewer, found, permission.Contents, LevelRead)
+	return decision.Level, err
 }
 
 func (s *Service) levelForSeen(ctx context.Context, viewer Principal, found Repository, seen map[string]bool) (Level, error) {
@@ -569,6 +449,9 @@ func (s *Service) List(ctx context.Context, query ListQuery) (Page, error) {
 	// One extra row turns "is there another page" into a fact rather than a
 	// count.
 	query.Limit = limit + 1
+	if query.Viewer.TokenAuthorization != nil || query.Viewer.Kind == KindAppInstallation {
+		return s.listAuthorized(ctx, query, permission.Contents)
+	}
 	found, err := s.store.ListVisible(ctx, query)
 	if err != nil {
 		return Page{}, err

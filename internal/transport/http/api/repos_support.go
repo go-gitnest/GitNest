@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/go-gitnest/GitNest/internal/identity"
+	"github.com/go-gitnest/GitNest/internal/repository"
 )
 
 // viewer resolves the caller of a request that a public resource serves.
@@ -29,6 +30,15 @@ func viewer(r *http.Request, accounts AccountService) identity.User {
 	if err == nil {
 		return user
 	}
+	if identity.IsApplicationAccessToken(token) {
+		if resolver, ok := accounts.(identity.AccessCredentialResolver); ok {
+			resolved, err := resolver.ResolveAccessCredential(r.Context(), token)
+			if err == nil {
+				return resolved.User
+			}
+		}
+		return identity.User{}
+	}
 	if resolver, ok := accounts.(TokenResolver); ok {
 		user, _, tokenErr := resolver.ResolveToken(r.Context(), token)
 		if tokenErr == nil {
@@ -36,6 +46,26 @@ func viewer(r *http.Request, accounts AccountService) identity.User {
 		}
 	}
 	return identity.User{}
+}
+
+// resourcePrincipal authenticates the credential families usable on shared
+// application resources. Account-management routes still require a user.
+func resourcePrincipal(w http.ResponseWriter, r *http.Request, accounts AccountService) (repository.Principal, bool) {
+	token := authorizationToken(r)
+	if identity.IsApplicationAccessToken(token) {
+		resolver, ok := accounts.(identity.AccessCredentialResolver)
+		if !ok {
+			writeApplicationError(w, identity.ErrInvalidToken)
+			return repository.Principal{}, false
+		}
+		resolved, err := resolver.ResolveAccessCredential(r.Context(), token)
+		if err != nil {
+			writeApplicationError(w, err)
+			return repository.Principal{}, false
+		}
+		return repository.PrincipalForCredential(resolved), true
+	}
+	return principalFor(viewer(r, accounts)), true
 }
 
 // pagination is a parsed `page`/`per_page` pair.
