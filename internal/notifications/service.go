@@ -20,9 +20,11 @@ type Reason string
 
 const (
 	ReasonAuthor Reason = "author"
-	// These two reasons are schema/API values only until assignees and review
-	// requests land in W2.5b and phase 3.
-	ReasonAssigned        Reason = "assigned"
+	// ReasonAssigned is produced by issue assignment (W2.5b): a newly assigned
+	// account, and current assignees as thread participants.
+	ReasonAssigned Reason = "assigned"
+	// ReasonReviewRequested is a schema/API value only until review requests
+	// land in phase 3.
 	ReasonMentioned       Reason = "mentioned"
 	ReasonCommented       Reason = "commented"
 	ReasonSubscribed      Reason = "subscribed"

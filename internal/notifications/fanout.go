@@ -14,12 +14,16 @@ import (
 // Event identifies the change recorded in the issue or comment transaction.
 // Lifecycle events use their audit ID. A text edit uses its source ID and version.
 type Event struct {
-	ID                 string
-	IssueID            string
-	ActorID            string
-	Action             string
-	Version            int
-	MentionIDs         []string
+	ID         string
+	IssueID    string
+	ActorID    string
+	Action     string
+	Version    int
+	MentionIDs []string
+	// AssigneeIDs names accounts an assignment event just made responsible.
+	// They are notified with the assigned reason even when they have never
+	// participated in the thread.
+	AssigneeIDs        []string
 	OriginRepositoryID string // source repository for an issue transfer
 }
 
@@ -27,6 +31,7 @@ const (
 	CommentCreated   = "comment.created"
 	IssueMentioned   = "issue.mentioned"
 	CommentMentioned = "comment.mentioned"
+	IssueAssigned    = "issue.assigned"
 )
 
 type candidate struct {
@@ -115,11 +120,15 @@ func eventCandidates(ctx context.Context, tx *sql.Tx, event Event) ([]candidate,
 		WITH candidates AS (
 		    SELECT user_id::uuid, 1 AS priority FROM unnest($2::text[]) AS mention(user_id)
 		    UNION ALL
-		    SELECT author_id, 2 FROM issues WHERE id = $1 AND NOT $4
+		    SELECT user_id::uuid, 2 AS priority FROM unnest($5::text[]) AS assignee(user_id)
 		    UNION ALL
-		    SELECT author_id, 3 FROM issue_comments WHERE issue_id = $1 AND deleted_at IS NULL AND NOT $4
+		    SELECT user_id, 2 FROM issue_assignees WHERE issue_id = $1 AND NOT $4 AND NOT $6
 		    UNION ALL
-		    SELECT user_id, 4 FROM thread_subscriptions WHERE issue_id = $1 AND mode = 'all' AND NOT $4
+		    SELECT author_id, 3 FROM issues WHERE id = $1 AND NOT $4
+		    UNION ALL
+		    SELECT author_id, 4 FROM issue_comments WHERE issue_id = $1 AND deleted_at IS NULL AND NOT $4
+		    UNION ALL
+		    SELECT user_id, 5 FROM thread_subscriptions WHERE issue_id = $1 AND mode = 'all' AND NOT $4
 		)
 		SELECT u.id, u.is_admin, i.repository_id, min(c.priority)
 		FROM candidates c
@@ -129,13 +138,14 @@ func eventCandidates(ctx context.Context, tx *sql.Tx, event Event) ([]candidate,
 		WHERE u.id IS DISTINCT FROM NULLIF($3, '')::uuid
 		  AND COALESCE(s.mode <> 'ignore' AND NOT s.is_muted, TRUE)
 		GROUP BY u.id, i.repository_id
-		ORDER BY u.id`, event.IssueID, event.MentionIDs, event.ActorID, mentionOnly)
+		ORDER BY u.id`, event.IssueID, event.MentionIDs, event.ActorID, mentionOnly,
+		event.AssigneeIDs, event.Action == IssueAssigned)
 	if err != nil {
 		return nil, fmt.Errorf("select notification recipients: %w", err)
 	}
 	defer rows.Close()
 
-	reasons := [...]Reason{ReasonMentioned, ReasonAuthor, ReasonCommented, ReasonSubscribed}
+	reasons := [...]Reason{ReasonMentioned, ReasonAssigned, ReasonAuthor, ReasonCommented, ReasonSubscribed}
 	var candidates []candidate
 	for rows.Next() {
 		var candidate candidate

@@ -74,6 +74,13 @@ type Store interface {
 	Count(ctx context.Context, repositoryID string, state State) (int, error)
 	TimelineBatch(ctx context.Context, issue Issue, after *Cursor, limit int) ([]TimelineRow, error)
 	Outgoing(ctx context.Context, issueID string) ([]references.Outgoing, error)
+	// AssignAssignee applies one assignment with its record, refusing an
+	// account with no explicit grant. It reports whether it was new.
+	AssignAssignee(ctx context.Context, input StoreAssign) (Assignee, bool, error)
+	// UnassignAssignee removes one assignment with its record.
+	UnassignAssignee(ctx context.Context, input StoreAssign) error
+	// ListAssignees returns an issue's assignees.
+	ListAssignees(ctx context.Context, issueID string) ([]Assignee, error)
 }
 
 // StoreCreate is what the store needs to open an issue.
@@ -88,6 +95,13 @@ type StoreCreate struct {
 	Body         string
 	AuthorID     string
 	Links        references.Links
+	// TemplateAssignees are usernames an issue template suggested. The store
+	// assigns the eligible ones in the creating transaction and skips the
+	// rest; a suggestion never blocks creation.
+	TemplateAssignees []string
+	// AssignEvent is the actor template for the assignment records the
+	// template path writes, one per assignee actually assigned.
+	AssignEvent audit.Event
 	// Event is the record to write. The store sets its `number` detail once the number is
 	// allocated, because the number is what the store produces.
 	Event audit.Event
@@ -109,7 +123,12 @@ type StoreList struct {
 	// from "no filter": `milestone=none` is a legitimate list a reader asks for, and it cannot be expressed
 	// by an absent identifier.
 	NoMilestone bool
-	Limit       int
+	// AssigneeID filters the listing to issues assigned to one account, and
+	// NoAssignee to issues assigned to nobody — the same pair of distinct
+	// questions the milestone filter answers.
+	AssigneeID string
+	NoAssignee bool
+	Limit      int
 	// Before is the cursor: return issues strictly older than this position. Nil for the
 	// first page.
 	Before *Cursor
@@ -189,7 +208,13 @@ type CreateInput struct {
 	RepositoryID string
 	Title        string
 	Body         string
-	Request      audit.RequestContext
+	// TemplateAssignees are the usernames an issue template's `assignees:`
+	// key named. Eligible accounts are assigned as part of creation;
+	// ineligible or unknown names are skipped and never block it. The
+	// creator needs no write access for this: the template is the
+	// repository's routing decision, and eligibility is still enforced.
+	TemplateAssignees []string
+	Request           audit.RequestContext
 }
 
 // Create opens an issue.
@@ -232,14 +257,17 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (Issue, error) 
 	event.SubjectID = id
 	event.Detail = map[string]any{"title": title, "state": string(StateOpen), "repository_id": input.RepositoryID}
 
+	assignEvent := s.event(input.Actor, audit.ActionIssueAssigned, input.Request)
 	return s.store.Create(ctx, StoreCreate{
-		ID:           id,
-		RepositoryID: input.RepositoryID,
-		Title:        title,
-		Body:         body,
-		AuthorID:     input.Actor.UserID,
-		Links:        links,
-		Event:        event,
+		ID:                id,
+		RepositoryID:      input.RepositoryID,
+		Title:             title,
+		Body:              body,
+		AuthorID:          input.Actor.UserID,
+		Links:             links,
+		TemplateAssignees: dedupeUsernames(input.TemplateAssignees),
+		AssignEvent:       assignEvent,
+		Event:             event,
 	})
 }
 
@@ -268,7 +296,10 @@ type ListInput struct {
 	// no milestone filter at all.
 	MilestoneID string
 	NoMilestone bool
-	Limit       int
+	// AssigneeID and NoAssignee filter by assignment, as on StoreList.
+	AssigneeID string
+	NoAssignee bool
+	Limit      int
 	// Before continues a previous page.
 	Before *Cursor
 }
@@ -287,6 +318,8 @@ func (s *Service) List(ctx context.Context, input ListInput) (Page, error) {
 		State:        input.State,
 		MilestoneID:  input.MilestoneID,
 		NoMilestone:  input.NoMilestone,
+		AssigneeID:   input.AssigneeID,
+		NoAssignee:   input.NoAssignee,
 		Limit:        input.Limit,
 		Before:       input.Before,
 	})

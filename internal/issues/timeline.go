@@ -29,6 +29,10 @@ type TimelineEvent struct {
 	Owner, Repository string
 	Number            int64
 	CommentNumber     int
+	// AssigneeName names the account an issue.assigned or
+	// issue.unassigned event made or stopped making responsible. It is the
+	// name recorded at the time, so it survives a later rename or deletion.
+	AssigneeName string
 	// ClosedByPullRequest* name the pull request whose merge closed
 	// this issue, on the issue.closed event that merge produced. They
 	// are blanked for a reader who cannot read the pull request's

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/go-gitnest/GitNest/internal/assignees"
 	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/go-gitnest/GitNest/internal/notifications"
 	"github.com/go-gitnest/GitNest/internal/references"
@@ -89,13 +90,17 @@ func (s *PostgresStore) WithNotifications(service *notifications.Service) *Postg
 }
 
 func (s *PostgresStore) recordEvent(ctx context.Context, tx *sql.Tx, event audit.Event, issueID, origin string, mentions []string) error {
+	return s.recordEventWithAssignees(ctx, tx, event, issueID, origin, mentions, nil)
+}
+
+func (s *PostgresStore) recordEventWithAssignees(ctx context.Context, tx *sql.Tx, event audit.Event, issueID, origin string, mentions, assigneeIDs []string) error {
 	id, err := audit.RecordWithID(ctx, tx, event)
 	if err != nil || s.notifications == nil {
 		return err
 	}
 	return s.notifications.FanOut(ctx, tx, notifications.Event{
 		ID: id, IssueID: issueID, ActorID: event.ActorID, Action: event.Action,
-		MentionIDs: mentions, OriginRepositoryID: origin,
+		MentionIDs: mentions, AssigneeIDs: assigneeIDs, OriginRepositoryID: origin,
 	})
 }
 
@@ -140,9 +145,23 @@ func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (Issue, e
 		if err != nil {
 			return fmt.Errorf("read the inserted issue: %w", err)
 		}
-		// These events share the transaction timestamp. Allocate the opening
-		// event's UUIDv7 before its links so it sorts first on the timeline.
-		if err := s.recordEvent(ctx, tx, input.Event, created.ID, "", input.Links.MentionIDs); err != nil {
+		// Template assignees: eligible accounts are assigned in this
+		// transaction, ineligible or unknown names are skipped, and neither
+		// outcome blocks creation. Their assignment records are written by
+		// the assignees package; the created event's identifier was allocated
+		// by the service before this transaction, so it still sorts first on
+		// the timeline.
+		var assigneeIDs []string
+		for _, username := range input.TemplateAssignees {
+			userID, assigned, err := assignees.AssignByUsernameTx(ctx, tx, created.ID, input.RepositoryID, username, input.AssignEvent)
+			if err != nil {
+				return err
+			}
+			if assigned {
+				assigneeIDs = append(assigneeIDs, userID)
+			}
+		}
+		if err := s.recordEventWithAssignees(ctx, tx, input.Event, created.ID, "", input.Links.MentionIDs, assigneeIDs); err != nil {
 			return err
 		}
 		if len(input.Links.References)+len(input.Links.MentionIDs) > 0 {
@@ -196,6 +215,16 @@ func (s *PostgresStore) List(ctx context.Context, query StoreList) (Page, error)
 		args = append(args, query.MilestoneID)
 	case query.NoMilestone:
 		statement += ` AND issues.milestone_id IS NULL`
+	}
+	// The assignee filter, in the same two shapes: one account, or nobody.
+	switch {
+	case query.AssigneeID != "":
+		statement += fmt.Sprintf(` AND EXISTS (SELECT 1 FROM issue_assignees AS assignment
+			WHERE assignment.issue_id = issues.id AND assignment.user_id = $%d)`, len(args)+1)
+		args = append(args, query.AssigneeID)
+	case query.NoAssignee:
+		statement += ` AND NOT EXISTS (SELECT 1 FROM issue_assignees AS assignment
+			WHERE assignment.issue_id = issues.id)`
 	}
 	if query.Before != nil {
 		// Strictly older, with the identifier breaking a tie on the same instant. The
@@ -435,6 +464,15 @@ func (s *PostgresStore) Transfer(ctx context.Context, input StoreTransfer) (Tran
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM issue_labels WHERE issue_id = $1`, id); err != nil {
 			return fmt.Errorf("detach source labels: %w", err)
+		}
+		// Assignees are kept only where they hold an explicit grant on the
+		// destination; the rest are removed with a timeline record, under
+		// the same rule a permission revocation applies. Labels are detached
+		// wholesale because they belong to the source repository; an
+		// assignee who is also a destination collaborator is still
+		// responsible for the issue.
+		if _, err := assignees.PruneTx(ctx, tx, input.Event, assignees.Scope{IssueID: id}, "issue_transferred"); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO issue_transfers (id, source_repository_id, source_number,

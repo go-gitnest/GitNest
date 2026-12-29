@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/go-gitnest/GitNest/internal/assignees"
 	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/google/uuid"
 )
@@ -230,6 +231,17 @@ func (s *PostgresStore) memberMutation(ctx context.Context, orgID, userID string
 	}
 	if remove || role == RoleMember {
 		if _, err = tx.ExecContext(ctx, `DELETE FROM team_members WHERE team_id IN (SELECT id FROM teams WHERE organization_id=$1 AND is_owners=TRUE) AND user_id=$2`, orgID, userID); err != nil {
+			return err
+		}
+	}
+	if remove {
+		// Assignments backed by this membership end with it, in this
+		// transaction, unless a direct or team grant still covers the
+		// account. A role change needs no cleanup: a member still holds
+		// explicit read access, so assignments remain eligible.
+		if _, err = assignees.PruneTx(ctx, tx, event, assignees.Scope{
+			UserID: userID, OrganizationID: orgID,
+		}, "access_revoked"); err != nil {
 			return err
 		}
 	}

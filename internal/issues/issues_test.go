@@ -64,6 +64,13 @@ type fakeStore struct {
 	failCreate error
 	// getErr forces a read failure.
 	getErr error
+	// assignees records assignments by issue identifier, and ineligible
+	// names the accounts the fake refuses as the real store would refuse
+	// an account with no explicit grant.
+	assignees  map[string][]Assignee
+	ineligible map[string]bool
+	// templateAssignees records what the last create was asked to apply.
+	templateAssignees []string
 }
 
 func (f *fakeStore) Outgoing(context.Context, string) ([]references.Outgoing, error) {
@@ -79,7 +86,41 @@ func (f *fakeStore) TimelineBatch(_ context.Context, _ Issue, after *Cursor, lim
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{issues: map[int64]Issue{}, next: 1}
+	return &fakeStore{issues: map[int64]Issue{}, next: 1, assignees: map[string][]Assignee{}, ineligible: map[string]bool{}}
+}
+
+func (f *fakeStore) AssignAssignee(_ context.Context, input StoreAssign) (Assignee, bool, error) {
+	for _, existing := range f.assignees[input.IssueID] {
+		if existing.UserID == input.UserID {
+			return existing, false, nil
+		}
+	}
+	if f.ineligible[input.UserID] {
+		return Assignee{}, false, ErrAssigneeIneligible
+	}
+	if len(f.assignees[input.IssueID]) >= MaxAssignees {
+		return Assignee{}, false, ErrTooManyAssignees
+	}
+	assignee := Assignee{UserID: input.UserID, AssignedBy: input.Event.ActorID}
+	f.assignees[input.IssueID] = append(f.assignees[input.IssueID], assignee)
+	f.events = append(f.events, input.Event)
+	return assignee, true, nil
+}
+
+func (f *fakeStore) UnassignAssignee(_ context.Context, input StoreAssign) error {
+	current := f.assignees[input.IssueID]
+	for index, existing := range current {
+		if existing.UserID == input.UserID {
+			f.assignees[input.IssueID] = append(current[:index], current[index+1:]...)
+			f.events = append(f.events, input.Event)
+			return nil
+		}
+	}
+	return ErrNotAssigned
+}
+
+func (f *fakeStore) ListAssignees(_ context.Context, issueID string) ([]Assignee, error) {
+	return append([]Assignee{}, f.assignees[issueID]...), nil
 }
 
 func (f *fakeStore) Create(_ context.Context, input StoreCreate) (Issue, error) {
@@ -98,6 +139,7 @@ func (f *fakeStore) Create(_ context.Context, input StoreCreate) (Issue, error) 
 		State: StateOpen, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), Version: 1,
 	}
 	f.issues[number] = created
+	f.templateAssignees = input.TemplateAssignees
 	f.events = append(f.events, input.Event)
 	return created, nil
 }
@@ -122,6 +164,20 @@ func (f *fakeStore) List(_ context.Context, query StoreList) (Page, error) {
 		}
 		if query.State != "" && issue.State != query.State {
 			continue
+		}
+		if query.AssigneeID != "" || query.NoAssignee {
+			assigned := false
+			for _, assignee := range f.assignees[issue.ID] {
+				if assignee.UserID == query.AssigneeID {
+					assigned = true
+				}
+			}
+			if query.NoAssignee && len(f.assignees[issue.ID]) > 0 {
+				continue
+			}
+			if query.AssigneeID != "" && !assigned {
+				continue
+			}
 		}
 		page.Issues = append(page.Issues, issue)
 	}

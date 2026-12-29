@@ -121,6 +121,17 @@ const (
 	ActionIssueReopened    = "issue.reopened"
 	ActionIssueDeleted     = "issue.deleted"
 	ActionIssueTransferred = "issue.transferred"
+	// Assignment records (W2.5b). The catalogue's ledger block does not list
+	// these — its webhook block names `assigned`/`unassigned` as delivery
+	// actions — but the issue timeline has to show who was made responsible
+	// and who stopped being, including when a permission revocation removed
+	// an assignment the assignee did not ask to lose. That is the same
+	// position the pull-request lifecycle records below are in: the timeline
+	// needs the transition, so the ledger carries it. The scope is the issue
+	// and the subject is the assignee's account, so both "this issue's
+	// history" and "this account's assignments" find the record.
+	ActionIssueAssigned   = "issue.assigned"
+	ActionIssueUnassigned = "issue.unassigned"
 
 	ActionOrganizationCreated           = "org.created"
 	ActionOrganizationProfileUpdated    = "org.profile_updated"

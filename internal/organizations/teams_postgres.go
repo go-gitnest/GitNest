@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/go-gitnest/GitNest/internal/assignees"
 	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/go-gitnest/GitNest/internal/repository"
 )
@@ -129,7 +130,8 @@ func (s *PostgresStore) DeleteTeam(ctx context.Context, id string, event audit.E
 	}
 	defer func() { _ = tx.Rollback() }()
 	var owners bool
-	err = tx.QueryRowContext(ctx, "SELECT is_owners FROM teams WHERE id=$1 FOR UPDATE", id).Scan(&owners)
+	var organizationID string
+	err = tx.QueryRowContext(ctx, "SELECT is_owners, organization_id FROM teams WHERE id=$1 FOR UPDATE", id).Scan(&owners, &organizationID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrTeamNotFound
 	}
@@ -140,6 +142,14 @@ func (s *PostgresStore) DeleteTeam(ctx context.Context, id string, event audit.E
 		return ErrOwnersTeamProtected
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM teams WHERE id=$1", id); err != nil {
+		return err
+	}
+	// The team's grants and memberships cascaded away and its children were
+	// detached, so assignments backed by any of those end here unless
+	// another explicit grant still covers the account.
+	if _, err = assignees.PruneTx(ctx, tx, event, assignees.Scope{
+		OrganizationID: organizationID,
+	}, "access_revoked"); err != nil {
 		return err
 	}
 	if err = audit.Record(ctx, tx, event); err != nil {
@@ -221,6 +231,14 @@ func (s *PostgresStore) RemoveTeamMember(ctx context.Context, teamID, userID str
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	var organizationID string
+	err = tx.QueryRowContext(ctx, "SELECT organization_id FROM teams WHERE id=$1", teamID).Scan(&organizationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrTeamMemberNotFound
+	}
+	if err != nil {
+		return err
+	}
 	result, err := tx.ExecContext(ctx, "DELETE FROM team_members WHERE team_id=$1 AND user_id=$2", teamID, userID)
 	if err != nil {
 		return err
@@ -228,6 +246,14 @@ func (s *PostgresStore) RemoveTeamMember(ctx context.Context, teamID, userID str
 	count, _ := result.RowsAffected()
 	if count == 0 {
 		return ErrTeamMemberNotFound
+	}
+	// Assignments backed by this team membership end with it, unless
+	// organization membership, another team, or a direct grant still
+	// covers the account.
+	if _, err = assignees.PruneTx(ctx, tx, event, assignees.Scope{
+		UserID: userID, OrganizationID: organizationID,
+	}, "access_revoked"); err != nil {
+		return err
 	}
 	if err = audit.Record(ctx, tx, event); err != nil {
 		return err
@@ -281,6 +307,13 @@ func (s *PostgresStore) SetTeamParent(ctx context.Context, teamID, parentID stri
 	if count == 0 {
 		return ErrTeamNotFound
 	}
+	// Reparenting can drop grants the team inherited from its old parent
+	// chain, so assignments backed by those end here.
+	if _, err = assignees.PruneTx(ctx, tx, event, assignees.Scope{
+		OrganizationID: organizationID,
+	}, "access_revoked"); err != nil {
+		return err
+	}
 	if err = audit.Record(ctx, tx, event); err != nil {
 		return err
 	}
@@ -325,6 +358,13 @@ func (s *PostgresStore) RevokeTeamRepository(ctx context.Context, teamID, reposi
 	count, _ := result.RowsAffected()
 	if count == 0 {
 		return ErrRepositoryNotFound
+	}
+	// Assignments backed by this grant end with it, including on forks
+	// below the repository, unless another explicit grant covers them.
+	if _, err = assignees.PruneTx(ctx, tx, event, assignees.Scope{
+		RepositoryID: repositoryID,
+	}, "access_revoked"); err != nil {
+		return err
 	}
 	if err = audit.Record(ctx, tx, event); err != nil {
 		return err
