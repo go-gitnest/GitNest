@@ -1,0 +1,572 @@
+package pullrequest
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/go-gitnest/GitNest/internal/repository"
+	"github.com/google/uuid"
+)
+
+// State is the lifecycle state of a pull request.
+type State string
+
+const (
+	StateOpen   State = "open"
+	StateClosed State = "closed"
+)
+
+var (
+	ErrForbidden          = errors.New("you may not change this pull request")
+	ErrAnonymousAuthor    = errors.New("opening a pull request requires a signed-in account")
+	ErrInvalidTitle       = errors.New("the pull-request title must be between 1 and 256 characters")
+	ErrInvalidBody        = errors.New("the pull-request body must be at most 65536 characters")
+	ErrIdenticalRefs      = errors.New("a pull request needs different base and head refs")
+	ErrAlreadyInState     = errors.New("the pull request is already in that state")
+	ErrAlreadyDraft       = errors.New("the pull request is already a draft")
+	ErrAlreadyReady       = errors.New("the pull request is already ready for review")
+	ErrDraftNotMergeable  = errors.New("a draft pull request cannot be merged")
+	ErrClosedNotMergeable = errors.New("a closed pull request cannot be merged")
+	ErrNoChange           = errors.New("the pull-request edit changes nothing")
+	ErrConflict           = errors.New("the pull request changed since you read it")
+	ErrInvalidState       = errors.New("the pull-request state filter must be open, closed, or all")
+)
+
+const (
+	MaxTitleLength  = 256
+	MaxBodyLength   = 65536
+	DefaultPageSize = 30
+	MaxPageSize     = 100
+)
+
+// PullRequest is the durable lifecycle and comparison projection.
+type PullRequest struct {
+	ID               string
+	RepositoryID     string
+	Number           int64
+	AuthorID         string
+	Title            string
+	Body             string
+	BaseRepositoryID string
+	BaseRef          string
+	HeadRepositoryID string
+	HeadRef          string
+	ResolvedBaseOID  string
+	ResolvedHeadOID  string
+	MergeBaseOID     string
+	// BaseOID, HeadOID, and MergeBase are compatibility aliases for callers
+	// that use the comparison service's field names.
+	BaseOID   string
+	HeadOID   string
+	MergeBase string
+	State     State
+	Draft     bool
+	ClosedAt  *time.Time
+	ClosedBy  string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	Version   int
+}
+
+func (p PullRequest) IsOpen() bool { return p.State == StateOpen }
+
+// CanMerge is the lifecycle portion of mergeability. Ref freshness, reviews,
+// checks, and conflicts are evaluated by later phase-3 services.
+func (p PullRequest) CanMerge() bool { return p.State == StateOpen && !p.Draft }
+
+// Mergeable returns a named error for callers that need to explain the block.
+func (p PullRequest) Mergeable() error {
+	if p.Draft {
+		return ErrDraftNotMergeable
+	}
+	if p.State != StateOpen {
+		return ErrClosedNotMergeable
+	}
+	return nil
+}
+
+// ComparisonService resolves and validates refs. The comparison service from
+// comparison.go satisfies this interface.
+type ComparisonService interface {
+	Compare(context.Context, CompareInput) (Comparison, error)
+}
+
+// Store persists lifecycle changes. Implementations must write an Event in the
+// same transaction as the mutation when Event is non-zero.
+type LifecycleStore interface {
+	Create(context.Context, StoreCreate) (PullRequest, error)
+	Get(context.Context, string, int64) (PullRequest, error)
+	List(context.Context, StoreList) (Page, error)
+	Edit(context.Context, StoreEdit) (PullRequest, error)
+	SetState(context.Context, StoreSetState) (PullRequest, error)
+	SetDraft(context.Context, StoreSetDraft) (PullRequest, error)
+}
+
+// PullRequestStore is the lifecycle store contract. The comparison workstream
+// already owns the package-level Store name, so this alias keeps the two APIs
+// unambiguous while offering an application-oriented name.
+type PullRequestStore = LifecycleStore
+
+// StoreCreate is the fully resolved create request passed to storage.
+type StoreCreate struct {
+	ID           string
+	RepositoryID string
+	AuthorID     string
+	Title        string
+	Body         string
+	Comparison   Comparison
+	Draft        bool
+	Event        audit.Event
+}
+
+// StoreEdit carries the complete new projection. Comparison is nil for a
+// title/body-only edit and non-nil when the base ref changed.
+type StoreEdit struct {
+	RepositoryID    string
+	Number          int64
+	ActorID         string
+	Title           string
+	Body            string
+	ExpectedVersion int
+	Comparison      *Comparison
+}
+
+type StoreSetState struct {
+	RepositoryID string
+	Number       int64
+	ActorID      string
+	State        State
+	Expect       State
+	Event        audit.Event
+}
+
+type StoreSetDraft struct {
+	RepositoryID string
+	Number       int64
+	Draft        bool
+	Expect       bool
+	Event        audit.Event
+}
+
+// StoreList is a keyset query. LabelID and MilestoneID are carried for the
+// shared list contract. Their attachment tables currently only support issues,
+// so the database store leaves those two filters unbound until PR attachments
+// are introduced.
+type StoreList struct {
+	RepositoryID string
+	State        State
+	AuthorID     string
+	LabelID      string
+	MilestoneID  string
+	BaseRef      string
+	Limit        int
+	Before       *Cursor
+}
+
+type Cursor struct {
+	CreatedAt time.Time
+	ID        string
+}
+
+type Page struct {
+	PullRequests []PullRequest
+	Next         *Cursor
+	HasMore      bool
+}
+
+func SortKeyOf(pr PullRequest) Cursor { return Cursor{CreatedAt: pr.CreatedAt, ID: pr.ID} }
+
+// TimelineEvent is a lifecycle event projected for a pull-request reader.
+type TimelineEvent struct {
+	ID        string
+	Action    string
+	ActorID   string
+	ActorName string
+	CreatedAt time.Time
+}
+
+type TimelineStore interface {
+	Timeline(context.Context, string) ([]TimelineEvent, error)
+}
+
+// LifecycleService implements pull-request creation and lifecycle use cases.
+type LifecycleService struct {
+	access     AccessService
+	store      LifecycleStore
+	comparison ComparisonService
+}
+
+// PullRequestService names the lifecycle service in application wiring.
+type PullRequestService = LifecycleService
+
+func NewLifecycleService(access AccessService, store LifecycleStore, comparison ComparisonService) *LifecycleService {
+	return &LifecycleService{access: access, store: store, comparison: comparison}
+}
+
+// NewPullRequestService is an explicit alias for callers constructing the
+// lifecycle use cases beside the comparison service.
+func NewPullRequestService(access AccessService, store LifecycleStore, comparison ComparisonService) *LifecycleService {
+	return NewLifecycleService(access, store, comparison)
+}
+
+type CreateInput struct {
+	Actor            repository.Principal
+	RepositoryID     string
+	BaseRepositoryID string
+	HeadRepositoryID string
+	BaseRef          string
+	HeadRef          string
+	BaseBranch       string
+	HeadBranch       string
+	Title            string
+	Body             string
+	Draft            bool
+	Request          audit.RequestContext
+}
+
+func (s *LifecycleService) Create(ctx context.Context, input CreateInput) (PullRequest, error) {
+	if input.Actor.IsAnonymous() {
+		return PullRequest{}, ErrAnonymousAuthor
+	}
+	title := strings.TrimSpace(input.Title)
+	if title == "" || len([]rune(title)) > MaxTitleLength {
+		return PullRequest{}, ErrInvalidTitle
+	}
+	if len([]rune(input.Body)) > MaxBodyLength {
+		return PullRequest{}, ErrInvalidBody
+	}
+	baseID := input.BaseRepositoryID
+	if baseID == "" {
+		baseID = input.RepositoryID
+	}
+	headID := input.HeadRepositoryID
+	if headID == "" {
+		headID = baseID
+	}
+	baseRef, err := branchName(input.BaseRef, input.BaseBranch)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	headRef, err := branchName(input.HeadRef, input.HeadBranch)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if baseID == headID && baseRef == headRef {
+		return PullRequest{}, ErrIdenticalRefs
+	}
+	if s.comparison == nil || s.store == nil {
+		return PullRequest{}, errors.New("pull-request lifecycle service is not configured")
+	}
+	// The base repository is the target of the new discussion and must be
+	// visible before any comparison work is attempted. The comparison service
+	// separately authorizes the head repository, mapping an inaccessible fork
+	// to the same not-found response as a missing ref.
+	if _, _, err := s.require(ctx, input.Actor, baseID, repository.LevelRead); err != nil {
+		return PullRequest{}, err
+	}
+	if headID != baseID {
+		if _, _, err := s.require(ctx, input.Actor, headID, repository.LevelRead); err != nil {
+			// A private or missing head repository is intentionally the same
+			// not-found result as a missing ref.
+			return PullRequest{}, ErrNotFound
+		}
+	}
+	comparison, err := s.comparison.Compare(ctx, CompareInput{
+		Actor: input.Actor, BaseRepositoryID: baseID, HeadRepositoryID: headID,
+		BaseRef: baseRef, HeadRef: headRef,
+	})
+	if err != nil {
+		return PullRequest{}, err
+	}
+	comparison.BaseRepositoryID = baseID
+	comparison.HeadRepositoryID = headID
+	comparison.BaseRef = baseRef
+	comparison.HeadRef = headRef
+	if comparison.MergeBaseOID == "" {
+		comparison.MergeBaseOID = comparison.MergeBase
+	}
+	id := newPullRequestIdentifier()
+	event := s.event(input.Actor, audit.ActionPullRequestOpened, input.Request, id)
+	event.Detail = map[string]any{
+		"number": 0, "title": title, "state": string(StateOpen), "draft": input.Draft,
+		"repository_id": baseID,
+	}
+	return s.store.Create(ctx, StoreCreate{
+		ID: id, RepositoryID: baseID, AuthorID: input.Actor.UserID,
+		Title: title, Body: input.Body, Comparison: comparison, Draft: input.Draft, Event: event,
+	})
+}
+
+type GetInput struct {
+	Actor        repository.Principal
+	RepositoryID string
+	Number       int64
+}
+
+func (s *LifecycleService) Get(ctx context.Context, input GetInput) (PullRequest, error) {
+	if _, _, err := s.require(ctx, input.Actor, input.RepositoryID, repository.LevelRead); err != nil {
+		return PullRequest{}, err
+	}
+	return s.store.Get(ctx, input.RepositoryID, input.Number)
+}
+
+type ListInput struct {
+	Actor        repository.Principal
+	RepositoryID string
+	State        State
+	AuthorID     string
+	LabelID      string
+	MilestoneID  string
+	BaseRef      string
+	Limit        int
+	Before       *Cursor
+}
+
+func (s *LifecycleService) List(ctx context.Context, input ListInput) (Page, error) {
+	if _, _, err := s.require(ctx, input.Actor, input.RepositoryID, repository.LevelRead); err != nil {
+		return Page{}, err
+	}
+	switch strings.ToLower(strings.TrimSpace(string(input.State))) {
+	case "", "all":
+		input.State = ""
+	case string(StateOpen):
+		input.State = StateOpen
+	case string(StateClosed):
+		input.State = StateClosed
+	default:
+		return Page{}, ErrInvalidState
+	}
+	return s.store.List(ctx, StoreList{
+		RepositoryID: input.RepositoryID, State: input.State, AuthorID: input.AuthorID,
+		LabelID: input.LabelID, MilestoneID: input.MilestoneID, BaseRef: input.BaseRef,
+		Limit: input.Limit, Before: input.Before,
+	})
+}
+
+type EditInput struct {
+	Actor           repository.Principal
+	RepositoryID    string
+	Number          int64
+	Title           *string
+	Body            *string
+	BaseRef         *string
+	BaseBranch      *string
+	ExpectedVersion int
+	Request         audit.RequestContext
+}
+
+func (s *LifecycleService) Edit(ctx context.Context, input EditInput) (PullRequest, error) {
+	existing, _, err := s.authorizeChange(ctx, input.Actor, input.RepositoryID, input.Number)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	title := existing.Title
+	if input.Title != nil {
+		title = strings.TrimSpace(*input.Title)
+		if title == "" || len([]rune(title)) > MaxTitleLength {
+			return PullRequest{}, ErrInvalidTitle
+		}
+	}
+	body := existing.Body
+	if input.Body != nil {
+		body = *input.Body
+		if len([]rune(body)) > MaxBodyLength {
+			return PullRequest{}, ErrInvalidBody
+		}
+	}
+	var comparison *Comparison
+	if input.BaseRef != nil || input.BaseBranch != nil {
+		requested := existing.BaseRef
+		if input.BaseRef != nil {
+			requested = *input.BaseRef
+		} else if input.BaseBranch != nil {
+			requested = *input.BaseBranch
+		}
+		baseRef, err := branchName(requested, "")
+		if err != nil {
+			return PullRequest{}, err
+		}
+		if baseRef != existing.BaseRef {
+			if s.comparison == nil {
+				return PullRequest{}, errors.New("pull-request comparison service is not configured")
+			}
+			resolved, err := s.comparison.Compare(ctx, CompareInput{
+				Actor: input.Actor, BaseRepositoryID: existing.RepositoryID,
+				HeadRepositoryID: existing.HeadRepositoryID, BaseRef: baseRef, HeadRef: existing.HeadRef,
+				PullRequestID: existing.ID,
+			})
+			if err != nil {
+				return PullRequest{}, err
+			}
+			resolved.BaseRepositoryID = existing.RepositoryID
+			resolved.HeadRepositoryID = existing.HeadRepositoryID
+			resolved.BaseRef = baseRef
+			resolved.HeadRef = existing.HeadRef
+			if resolved.MergeBaseOID == "" {
+				resolved.MergeBaseOID = resolved.MergeBase
+			}
+			comparison = &resolved
+		}
+	}
+	if title == existing.Title && body == existing.Body && comparison == nil {
+		return PullRequest{}, ErrNoChange
+	}
+	expected := input.ExpectedVersion
+	if expected < 1 {
+		expected = existing.Version
+	}
+	return s.store.Edit(ctx, StoreEdit{
+		RepositoryID: input.RepositoryID, Number: input.Number, ActorID: input.Actor.UserID,
+		Title: title, Body: body, ExpectedVersion: expected, Comparison: comparison,
+	})
+}
+
+type SetDraftInput struct {
+	Actor        repository.Principal
+	RepositoryID string
+	Number       int64
+	Request      audit.RequestContext
+}
+
+func (s *LifecycleService) ReadyForReview(ctx context.Context, input SetDraftInput) (PullRequest, error) {
+	return s.setDraft(ctx, input, false)
+}
+
+func (s *LifecycleService) ConvertToDraft(ctx context.Context, input SetDraftInput) (PullRequest, error) {
+	return s.setDraft(ctx, input, true)
+}
+
+func (s *LifecycleService) setDraft(ctx context.Context, input SetDraftInput, draft bool) (PullRequest, error) {
+	pr, _, err := s.authorizeChange(ctx, input.Actor, input.RepositoryID, input.Number)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if pr.Draft == draft {
+		if draft {
+			return PullRequest{}, ErrAlreadyDraft
+		}
+		return PullRequest{}, ErrAlreadyReady
+	}
+	action := audit.ActionPullRequestReadyForReview
+	if draft {
+		action = audit.ActionPullRequestConvertedDraft
+	}
+	event := s.event(input.Actor, action, input.Request, pr.ID)
+	event.Detail = map[string]any{"draft": draft, "repository_id": input.RepositoryID, "number": pr.Number}
+	return s.store.SetDraft(ctx, StoreSetDraft{
+		RepositoryID: input.RepositoryID, Number: input.Number, Draft: draft, Expect: pr.Draft, Event: event,
+	})
+}
+
+type CloseInput struct {
+	Actor        repository.Principal
+	RepositoryID string
+	Number       int64
+	Request      audit.RequestContext
+}
+
+func (s *LifecycleService) Close(ctx context.Context, input CloseInput) (PullRequest, error) {
+	return s.transition(ctx, input.Actor, input.RepositoryID, input.Number, StateOpen, StateClosed, audit.ActionPullRequestClosed, input.Request)
+}
+
+type ReopenInput = CloseInput
+
+func (s *LifecycleService) Reopen(ctx context.Context, input ReopenInput) (PullRequest, error) {
+	return s.transition(ctx, input.Actor, input.RepositoryID, input.Number, StateClosed, StateOpen, audit.ActionPullRequestReopened, input.Request)
+}
+
+func (s *LifecycleService) transition(ctx context.Context, actor repository.Principal, repoID string, number int64, from, to State, action string, request audit.RequestContext) (PullRequest, error) {
+	pr, _, err := s.authorizeChange(ctx, actor, repoID, number)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if pr.State != from {
+		return PullRequest{}, ErrAlreadyInState
+	}
+	event := s.event(actor, action, request, pr.ID)
+	event.Detail = map[string]any{
+		"state": audit.Change{From: string(from), To: string(to)}, "repository_id": repoID, "number": number,
+	}
+	return s.store.SetState(ctx, StoreSetState{
+		RepositoryID: repoID, Number: number, ActorID: actor.UserID, State: to, Expect: from, Event: event,
+	})
+}
+
+// CheckMergeable exposes the draft guard to the future merge service.
+func (s *LifecycleService) CheckMergeable(ctx context.Context, input GetInput) error {
+	pr, err := s.Get(ctx, input)
+	if err != nil {
+		return err
+	}
+	return pr.Mergeable()
+}
+
+func (s *LifecycleService) Timeline(ctx context.Context, input GetInput) ([]TimelineEvent, error) {
+	if _, _, err := s.require(ctx, input.Actor, input.RepositoryID, repository.LevelRead); err != nil {
+		return nil, err
+	}
+	store, ok := s.store.(TimelineStore)
+	if !ok {
+		return nil, errors.New("pull-request timeline is not configured")
+	}
+	pr, err := s.store.Get(ctx, input.RepositoryID, input.Number)
+	if err != nil {
+		return nil, err
+	}
+	return store.Timeline(ctx, pr.ID)
+}
+
+func (s *LifecycleService) authorizeChange(ctx context.Context, actor repository.Principal, repoID string, number int64) (PullRequest, repository.Level, error) {
+	_, level, err := s.require(ctx, actor, repoID, repository.LevelRead)
+	if err != nil {
+		return PullRequest{}, repository.LevelNone, err
+	}
+	pr, err := s.store.Get(ctx, repoID, number)
+	if err != nil {
+		return PullRequest{}, level, err
+	}
+	if level.Allows(repository.LevelWrite) || (actor.UserID != "" && actor.UserID == pr.AuthorID) {
+		return pr, level, nil
+	}
+	return PullRequest{}, level, ErrForbidden
+}
+
+func (s *LifecycleService) require(ctx context.Context, actor repository.Principal, repoID string, level repository.Level) (repository.Repository, repository.Level, error) {
+	if s.access == nil {
+		return repository.Repository{}, repository.LevelNone, ErrNotFound
+	}
+	found, resolved, err := s.access.Require(ctx, actor, repoID, level)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return repository.Repository{}, repository.LevelNone, ErrNotFound
+		}
+		if errors.Is(err, repository.ErrForbidden) {
+			return repository.Repository{}, repository.LevelNone, ErrForbidden
+		}
+		return repository.Repository{}, repository.LevelNone, err
+	}
+	return found, resolved, nil
+}
+
+func (s *LifecycleService) event(actor repository.Principal, action string, request audit.RequestContext, id string) audit.Event {
+	kind := audit.ActorUser
+	if actor.IsInstanceAdmin {
+		kind = audit.ActorAdmin
+	}
+	return audit.Event{
+		Action: action, ActorID: actor.UserID, ActorKind: kind,
+		ScopeType: audit.ScopePullRequest, ScopeID: id,
+		SubjectType: audit.SubjectPullRequest, SubjectID: id,
+		SourceAddress: request.SourceAddress, UserAgent: request.UserAgent,
+	}
+}
+
+func newPullRequestIdentifier() string {
+	if id, err := uuid.NewV7(); err == nil {
+		return id.String()
+	}
+	return uuid.NewString()
+}

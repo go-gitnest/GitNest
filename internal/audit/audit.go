@@ -147,6 +147,16 @@ const (
 
 	ActionSSHKeyAdded   = "key.ssh.added"
 	ActionSSHKeyRemoved = "key.ssh.removed"
+
+	// Pull-request lifecycle records. The event catalogue currently names the
+	// merge event, while lifecycle timeline entries also need the transitions
+	// that happen before a merge.
+	ActionPullRequestOpened         = "pull_request.opened"
+	ActionPullRequestReadyForReview = "pull_request.ready_for_review"
+	ActionPullRequestConvertedDraft = "pull_request.converted_to_draft"
+	ActionPullRequestClosed         = "pull_request.closed"
+	ActionPullRequestReopened       = "pull_request.reopened"
+	ActionPullRequestMerged         = "pull_request.merged"
 )
 
 // ActorKind is the kind of principal that acted.
@@ -187,6 +197,8 @@ const (
 	ScopeMilestone ScopeType = "milestone"
 	// ScopeOrganization is an organization-scoped audit record.
 	ScopeOrganization ScopeType = "organization"
+	// ScopePullRequest is a pull-request-scoped audit record.
+	ScopePullRequest ScopeType = "pull_request"
 )
 
 // SubjectType names the kind of thing that changed.
@@ -206,6 +218,8 @@ const (
 	SubjectLabel = "label"
 	// SubjectMilestone is one milestone.
 	SubjectMilestone = "milestone"
+	// SubjectPullRequest is one pull request.
+	SubjectPullRequest = "pull_request"
 )
 
 // Event is one record.
@@ -274,7 +288,7 @@ func (e Event) Validate() error {
 		if e.ScopeID != "" {
 			return errors.New("an instance-scoped audit record must not name a scope")
 		}
-	case ScopeAccount, ScopeRepository, ScopeIssue, ScopeComment, ScopeLabel, ScopeMilestone, ScopeOrganization:
+	case ScopeAccount, ScopeRepository, ScopeIssue, ScopeComment, ScopeLabel, ScopeMilestone, ScopeOrganization, ScopePullRequest:
 		if e.ScopeID == "" {
 			return errors.New("a scoped audit record needs its scope")
 		}
