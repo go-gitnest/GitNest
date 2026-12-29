@@ -42,6 +42,41 @@ export interface DiffFile {
   readonly truncationReason: string
 }
 
+/** Files rendered before the reader asks for more (W3.4). */
+export const DEFAULT_INITIAL_FILE_LIMIT = 25
+
+/**
+ * Patch size above which a file starts as a labeled summary with an explicit
+ * load affordance instead of rendering its patch immediately (W3.4).
+ */
+export const DEFAULT_LARGE_FILE_PATCH_BYTES = 100_000
+
+/**
+ * The size a file's patch counts as for the large-file threshold. The
+ * reported byte count wins when it is larger, but a patch that arrived
+ * without one still counts by its own length, so an under-reported size
+ * cannot smuggle a huge patch past the threshold.
+ */
+export function diffFilePatchSize(file: DiffFile): number {
+  return Math.max(file.patchBytes, file.patch.length)
+}
+
+/**
+ * Whether a file starts lazy: a summary plus a load affordance, with no
+ * patch rendered until the reader asks. A file cut by a cap is always lazy,
+ * whatever its size, so a truncated file is never presented as complete.
+ * Binary, submodule, and symlink entries are never lazy — they have no patch
+ * to load and keep their own summaries.
+ */
+export function needsLazyPatch(
+  file: DiffFile,
+  largeFilePatchBytes: number = DEFAULT_LARGE_FILE_PATCH_BYTES,
+): boolean {
+  if (file.binary || file.submodule || file.symlink) return false
+  if (file.truncated) return true
+  return diffFilePatchSize(file) > largeFilePatchBytes
+}
+
 /**
  * The complete metadata that fits within the configured limits
  * (`git.DiffResult`). The Go struct's `ChangedFiles` alias of `Files` is not
