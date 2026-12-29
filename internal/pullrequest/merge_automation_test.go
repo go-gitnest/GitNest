@@ -472,11 +472,14 @@ type finishedAction struct {
 // It mirrors the PostgreSQL store's contract, including the publication
 // guard, so worker behaviour is tested against the same rules.
 type automationStoreFake struct {
-	prs              map[int64]*PullRequest
-	attempts         map[int64]MergeAttempt
-	methods          AllowedMergeMethods
-	requiredChecks   map[int64][]string
-	checkRuns        map[int64][]CheckRun
+	prs            map[int64]*PullRequest
+	attempts       map[int64]MergeAttempt
+	methods        AllowedMergeMethods
+	requiredChecks map[int64][]string
+	checkRuns      map[int64][]CheckRun
+	// conflicts overrides the snapshot conflict status per pull request;
+	// absent reports a computed mergeable result for the current pair.
+	conflicts        map[int64]ConflictStatus
 	scheduled        []scheduledMerge
 	finished         []finishedAction
 	events           []audit.Event
@@ -503,9 +506,17 @@ func (s *automationStoreFake) SetAllowedMergeMethods(_ context.Context, input St
 
 func (s *automationStoreFake) snapshot(number int64) MergeabilitySnapshot {
 	pr := s.prs[number]
+	conflicts, ok := s.conflicts[number]
+	if !ok {
+		conflicts = ConflictStatus{
+			State: ConflictMergeable, BaseOID: pr.ResolvedBaseOID, HeadOID: pr.ResolvedHeadOID,
+		}
+	}
 	return MergeabilitySnapshot{
+		BaseOID:            pr.ResolvedBaseOID,
 		Reviews:            ReviewRequirementSnapshot{HeadOID: pr.ResolvedHeadOID, AuthorID: pr.AuthorID},
 		RequiredCheckNames: s.requiredChecks[number], CheckRuns: s.checkRuns[number],
+		Conflicts: conflicts,
 	}
 }
 

@@ -73,6 +73,11 @@ func TestPostgresMergeAutomation(t *testing.T) {
 	}
 
 	service := NewMergeService(repos, store, git.runner, git.layout)
+	// Compute conflict states first; auto-merge and the queue refuse to
+	// act on an unknown computation.
+	if err := NewMergeabilityWorker(service).ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
 	schedule := func(number int64) ScheduleMergeInput {
 		return ScheduleMergeInput{Actor: owner, RepositoryID: repo.ID, Number: number, Method: MergeMethodCommit}
 	}

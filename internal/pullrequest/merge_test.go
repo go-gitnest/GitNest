@@ -512,7 +512,11 @@ func (r *mergeTestRunner) UpdateMergeRef(ctx context.Context, req platformgit.Me
 }
 
 type mergeTestStore struct {
-	pr               PullRequest
+	pr PullRequest
+	// conflicts overrides the snapshot conflict status; nil reports a
+	// computed mergeable result for the current pair, as the worker
+	// would have stored.
+	conflicts        *ConflictStatus
 	attempt          MergeAttempt
 	requirement      ReviewRequirement
 	requiredChecks   []string
@@ -541,9 +545,16 @@ func (s *mergeTestStore) Get(_ context.Context, repositoryID string, number int6
 }
 
 func (s *mergeTestStore) snapshot() MergeabilitySnapshot {
+	conflicts := ConflictStatus{
+		State: ConflictMergeable, BaseOID: s.pr.ResolvedBaseOID, HeadOID: s.pr.ResolvedHeadOID,
+	}
+	if s.conflicts != nil {
+		conflicts = *s.conflicts
+	}
 	return MergeabilitySnapshot{
+		BaseOID:            s.pr.ResolvedBaseOID,
 		Reviews:            ReviewRequirementSnapshot{HeadOID: s.pr.ResolvedHeadOID, AuthorID: s.pr.AuthorID, Requirement: s.requirement},
-		RequiredCheckNames: s.requiredChecks, CheckRuns: s.checkRuns,
+		RequiredCheckNames: s.requiredChecks, CheckRuns: s.checkRuns, Conflicts: conflicts,
 	}
 }
 

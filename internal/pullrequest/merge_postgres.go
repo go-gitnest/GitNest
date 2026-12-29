@@ -102,7 +102,14 @@ func loadMergeabilityChecks(ctx context.Context, tx *sql.Tx, pullRequestID strin
 	if err != nil {
 		return MergeabilitySnapshot{}, err
 	}
-	return MergeabilitySnapshot{Reviews: reviews, RequiredCheckNames: names, CheckRuns: runs}, nil
+	conflicts, err := loadMergeabilityForSnapshot(ctx, tx, pullRequestID)
+	if err != nil {
+		return MergeabilitySnapshot{}, err
+	}
+	return MergeabilitySnapshot{
+		BaseOID: conflicts.BaseOID, Reviews: reviews,
+		RequiredCheckNames: names, CheckRuns: runs, Conflicts: conflicts,
+	}, nil
 }
 
 func (s *PostgresStore) PrepareMerge(ctx context.Context, pr PullRequest, attempt MergeAttempt) error {

@@ -78,6 +78,7 @@ type MergePublication func(AccessService, PullRequest, MergeAttempt, Mergeabilit
 
 type MergeRunner interface {
 	Runner
+	CheckMergeTree(context.Context, platformgit.MergeTreeRequest) (platformgit.MergeTreeResult, error)
 	CreateMergeCommit(context.Context, platformgit.MergeCommitRequest) (string, error)
 	CreateSquashCommit(context.Context, platformgit.MergeCommitRequest) (string, error)
 	CreateRebaseCommits(context.Context, platformgit.MergeCommitRequest) ([]string, error)
@@ -331,14 +332,26 @@ func checkMergeRequirements(pr PullRequest, snapshot MergeabilitySnapshot) error
 	if snapshot.Reviews.HeadOID != pr.ResolvedHeadOID {
 		return ErrHeadRefMoved
 	}
-	// The Git merge methods test conflicts while building the candidate. A
-	// successful candidate has passed that gate for these exact refs.
-	result := EvaluateMergeability(snapshot, false)
+	// The conflict gate reads the durable computation for this exact pair.
+	// A stale or missing result normalizes to unknown and refuses the
+	// merge rather than guessing mergeable; the Git merge methods still
+	// test conflicts again while building the candidate, which is what
+	// catches a rebase replay conflict the merge tree does not see.
+	snapshot.BaseOID = pr.ResolvedBaseOID
+	snapshot.Conflicts = snapshot.Conflicts.normalized(pr.ResolvedBaseOID, pr.ResolvedHeadOID)
+	result := EvaluateMergeability(snapshot)
 	if len(result.BlockedChecks) != 0 {
 		return &UnsatisfiedCheckRequirementsError{Evaluation: result}
 	}
 	if !result.Reviews.Satisfied {
 		return &UnsatisfiedReviewRequirementError{Evaluation: result.Reviews}
 	}
-	return nil
+	switch result.ConflictState {
+	case ConflictConflicting:
+		return &platformgit.MergeConflictError{Paths: result.ConflictingPaths}
+	case ConflictMergeable:
+		return nil
+	default:
+		return ErrMergeabilityUnknown
+	}
 }

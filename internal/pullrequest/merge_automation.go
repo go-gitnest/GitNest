@@ -345,11 +345,23 @@ func (s *MergeService) processScheduledMerge(ctx context.Context, entry schedule
 		}
 		return nil
 	}
-	if evaluation := EvaluateMergeability(snapshot, false); !evaluation.Mergeable {
+	snapshot.BaseOID = pr.ResolvedBaseOID
+	snapshot.Conflicts = snapshot.Conflicts.normalized(pr.ResolvedBaseOID, pr.ResolvedHeadOID)
+	if evaluation := EvaluateMergeability(snapshot); !evaluation.Mergeable {
+		if evaluation.ConflictState == ConflictUnknown &&
+			len(evaluation.BlockedChecks) == 0 && evaluation.Reviews.Satisfied {
+			// Only the conflict computation is outstanding. Wait for the
+			// mergeability worker instead of finishing a queue entry for
+			// a state that is not a refusal.
+			return nil
+		}
 		if entry.key.Queue {
+			if evaluation.Conflicting && len(evaluation.BlockedChecks) == 0 && evaluation.Reviews.Satisfied {
+				return finish(finishMergeConflict)
+			}
 			return finish(finishRequirementsUnmet + ": " + requirementsDetail(evaluation))
 		}
-		return nil // Requirements may be met by a later check or review.
+		return nil // Requirements may be met by a later check, review, or head update.
 	}
 	identity := scheduledIdentity(entry)
 	_, err = s.merge(ctx, MergeInput{
@@ -384,6 +396,8 @@ func (s *MergeService) processScheduledMerge(ctx context.Context, entry schedule
 			return finish(finishMergeConflict)
 		}
 		return nil // A head update may resolve the conflict.
+	case errors.Is(err, ErrMergeabilityUnknown):
+		return nil // The computation for the current pair is still pending.
 	case errors.Is(err, ErrNoRebaseCommits), errors.Is(err, ErrIdenticalMergeTips):
 		if entry.key.Queue {
 			return finish(finishNoCommits)
@@ -428,6 +442,9 @@ func (s *MergeService) verifyQueueBase(ctx context.Context, base repository.Repo
 }
 
 func requirementsDetail(evaluation MergeabilityEvaluation) string {
+	if evaluation.Conflicting {
+		return "the pull request has merge conflicts"
+	}
 	if len(evaluation.BlockedChecks) != 0 {
 		return (&UnsatisfiedCheckRequirementsError{Evaluation: evaluation}).Error()
 	}

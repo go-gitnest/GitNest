@@ -45,6 +45,50 @@ func (r *Runner) CreateMergeCommit(ctx context.Context, req MergeCommitRequest) 
 	return r.createMergedTreeCommit(ctx, req, req.BaseOID, req.HeadOID)
 }
 
+// MergeTreeRequest identifies the two tips whose mergeability is checked.
+// HeadRepositoryPath may name a fork; its head objects are copied into the
+// base repository first, exactly as for a merge, so the check and a later
+// merge read the same object graph.
+type MergeTreeRequest struct {
+	RepositoryPath     string
+	HeadRepositoryPath string
+	BaseOID            string
+	HeadOID            string
+}
+
+// MergeTreeResult is the outcome of a bounded in-memory merge. A conflict is
+// a result, not an error: Conflicting is true and ConflictingPaths names the
+// paths Git could not merge (empty only when the bounded output was cut).
+// TreeOID is set only for a clean merge.
+type MergeTreeResult struct {
+	TreeOID          string
+	Conflicting      bool
+	ConflictingPaths []string
+}
+
+// CheckMergeTree runs the same bounded merge-tree computation a merge commit
+// would, without writing a commit or touching any ref. The merge machinery
+// may write tree and blob objects into the base repository; that is the same
+// side effect CreateMergeCommit already has and is harmless if unreferenced.
+func (r *Runner) CheckMergeTree(ctx context.Context, req MergeTreeRequest) (MergeTreeResult, error) {
+	merge := MergeCommitRequest{
+		RepositoryPath: req.RepositoryPath, HeadRepositoryPath: req.HeadRepositoryPath,
+		BaseOID: req.BaseOID, HeadOID: req.HeadOID,
+	}
+	if err := r.prepareMergeObjects(ctx, merge); err != nil {
+		return MergeTreeResult{}, err
+	}
+	tree, err := r.mergeTree(ctx, req.RepositoryPath, req.BaseOID, req.HeadOID, false)
+	var conflict *MergeConflictError
+	if errors.As(err, &conflict) {
+		return MergeTreeResult{Conflicting: true, ConflictingPaths: conflict.Paths}, nil
+	}
+	if err != nil {
+		return MergeTreeResult{}, err
+	}
+	return MergeTreeResult{TreeOID: tree}, nil
+}
+
 // CreateSquashCommit writes the same merged tree with only the base as parent.
 // Both identities, the timestamp and the composed message come from the caller.
 func (r *Runner) CreateSquashCommit(ctx context.Context, req MergeCommitRequest) (string, error) {
@@ -94,7 +138,11 @@ func (r *Runner) mergeTree(ctx context.Context, repositoryPath, baseOID, headOID
 		Limits:      Limits{Timeout: 30 * time.Second, MaxCapturedBytes: 1 << 20},
 	}, true)
 	treeOID, paths, terminated := strings.Cut(tree.String(), "\x00")
-	if result.ExitCode == 1 && !result.TimedOut && !result.Cancelled {
+	// Exit 1 is a conflict only when Git wrote the conflicted tree first.
+	// A missing or unmergeable object also exits 1 with no tree, and that
+	// is an operational failure, not a conflict a user could resolve.
+	if result.ExitCode == 1 && !result.TimedOut && !result.Cancelled &&
+		terminated && mergeObjectID(treeOID) {
 		conflict := &MergeConflictError{}
 		if paths != "" && strings.HasSuffix(paths, "\x00") && !errors.Is(err, ErrOutputLimit) {
 			conflict.Paths = strings.Split(strings.TrimSuffix(paths, "\x00"), "\x00")
