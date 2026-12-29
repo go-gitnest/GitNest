@@ -2,7 +2,7 @@
 
 GitNest is an open-source, self-hosted Git forge built for feature parity with GitHub. The target is one installable instance that covers repositories, issues, pull requests, review, CI, packages, releases, search, administration, and hosted development workspaces.
 
-> **Status: phases 0–1 complete, phase 2 in progress.** Repository hosting and collaboration features are landing workstream by workstream. These commands work today:
+> **Status: phases 0–2 complete** (phase 2 apart from assignees, which wait on a maintainer decision), preparing the v0.1.0 release; pull requests are phase 3. These commands work today:
 >
 > | Command | State |
 > | --- | --- |
@@ -49,6 +49,26 @@ GitNest is an open-source, self-hosted Git forge built for feature parity with G
 >
 > Everything else below describes target behaviour and arrives with its phase. To work on the project, start with [CONTRIBUTING.md](CONTRIBUTING.md); for what the product is read [docs/product-goals.md](docs/product-goals.md), and for how it is put together read [docs/architecture.md](docs/architecture.md). What is built, what is next, and what is still missing are in [docs/implementation-plan.md](docs/implementation-plan.md).
 
+## Quick start
+
+One command runs a whole instance — server and PostgreSQL — from a clean checkout:
+
+```sh
+docker compose up -d --build
+docker compose ps   # wait until both services report healthy
+docker compose exec gitnest gitnest admin create   # first administrator
+```
+
+Then open <http://localhost:8080>, sign in, and create a repository. The server container applies
+migrations on start and keeps its data in the `gitnest-data` volume; the database keeps its own.
+`docker compose down` stops everything and keeps the data, `docker compose down -v` deletes it.
+
+Before exposing the instance beyond your own machine, set `GITNEST_PUBLIC_URL` to the URL users
+reach it at and `GITNEST_SECRET_KEY` to a random value (both in a `.env` file beside
+`compose.yaml`), and put it behind a TLS-terminating reverse proxy. Git over SSH is a separate
+entry point: generate a host key, then run the image with the `ssh` command and port 2222
+published — see `deploy/gitnest.env.example`.
+
 The decided exclusions are the mobile app, GitHub's own Codespaces, Advanced Security (code scanning, secret scanning, Dependabot), Gist, payments, and AI code features. See [docs/product-goals.md](docs/product-goals.md).
 
 ## Documentation
@@ -70,7 +90,7 @@ The decided exclusions are the mobile app, GitHub's own Codespaces, Advanced Sec
 
 - Go 1.26 or newer
 - PostgreSQL 15 or newer (migrations 0011 and 0012 use `UNIQUE NULLS NOT DISTINCT`), or Docker to run the development database in `compose.yaml`
-- Node.js is not needed yet; the React app has not been added
+- Node.js 24 to build the React frontend (`web/`); a deployed instance needs no Node.js runtime
 
 ## Local PostgreSQL
 
