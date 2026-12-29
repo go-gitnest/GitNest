@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-gitnest/GitNest/internal/actions/scheduler"
 	"github.com/go-gitnest/GitNest/internal/actions/workflow"
 	"github.com/google/uuid"
 )
@@ -310,10 +311,11 @@ type MemoryStore struct {
 	byKey     map[string]string
 	requests  map[string]RunRequest
 	runs      map[string]Run
+	jobs      map[string][]scheduler.Job
 }
 
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{workflows: map[string]Workflow{}, byKey: map[string]string{}, requests: map[string]RunRequest{}, runs: map[string]Run{}}
+	return &MemoryStore{workflows: map[string]Workflow{}, byKey: map[string]string{}, requests: map[string]RunRequest{}, runs: map[string]Run{}, jobs: map[string][]scheduler.Job{}}
 }
 
 func workflowKey(repositoryID, path, sha string) string {
@@ -390,12 +392,39 @@ func (m *MemoryStore) EnqueueRunRequest(_ context.Context, request RunRequest) (
 	m.requests[request.ID] = request
 	run := Run{ID: uuid.NewString(), RunRequestID: request.ID, WorkflowID: request.WorkflowID, RepositoryID: request.RepositoryID, EventName: request.EventName, HeadSHA: request.HeadSHA, DefinitionSHA: request.DefinitionSHA, WorkflowPath: request.WorkflowPath, ForkNoSecrets: request.ForkNoSecrets, Status: "queued", CreatedAt: request.CreatedAt}
 	m.runs[run.ID] = run
+	if row, ok := m.workflowByIDLocked(request.WorkflowID); ok {
+		jobs, err := scheduler.Expand(run.ID, row.Definition)
+		if err != nil {
+			delete(m.runs, run.ID)
+			delete(m.requests, request.ID)
+			delete(m.byKey, key)
+			return RunRequest{}, false, err
+		}
+		m.jobs[run.ID] = jobs
+	}
 	request.RunID = run.ID
 	return request, true, nil
 }
 
 func (m *MemoryStore) RequestCount() int { m.mu.Lock(); defer m.mu.Unlock(); return len(m.requests) }
 func (m *MemoryStore) RunCount() int     { m.mu.Lock(); defer m.mu.Unlock(); return len(m.runs) }
+
+func (m *MemoryStore) workflowByIDLocked(id string) (Workflow, bool) {
+	for _, row := range m.workflows {
+		if row.ID == id {
+			return row, true
+		}
+	}
+	return Workflow{}, false
+}
+
+// Jobs returns the materialized graph for a memory-backed run. It is intended
+// for application tests and mirrors the durable rows created by PostgresStore.
+func (m *MemoryStore) Jobs(runID string) []scheduler.Job {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]scheduler.Job(nil), m.jobs[runID]...)
+}
 
 // PostgresStore is the durable implementation used by the application. The
 // unique request key is enforced in SQL, so two web processes can ingest the
@@ -552,6 +581,21 @@ func (s *PostgresStore) createRun(ctx context.Context, request RunRequest, inser
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'queued', COALESCE($10, now()))
 		ON CONFLICT (run_request_id) DO UPDATE SET run_request_id = EXCLUDED.run_request_id
 		RETURNING id::text`, uuid.NewString(), request.ID, request.WorkflowID, request.RepositoryID, request.EventName, request.HeadSHA, request.DefinitionSHA, request.WorkflowPath, request.ForkNoSecrets, request.CreatedAt).Scan(&request.RunID); err != nil {
+		return RunRequest{}, false, err
+	}
+	var definitionJSON []byte
+	if err := tx.QueryRowContext(ctx, `SELECT definition FROM workflows WHERE id = $1`, request.WorkflowID).Scan(&definitionJSON); err != nil {
+		return RunRequest{}, false, err
+	}
+	var definition workflow.Definition
+	if err := json.Unmarshal(definitionJSON, &definition); err != nil {
+		return RunRequest{}, false, fmt.Errorf("decode workflow definition for run expansion: %w", err)
+	}
+	jobs, err := scheduler.Expand(request.RunID, definition)
+	if err != nil {
+		return RunRequest{}, false, err
+	}
+	if err := scheduler.NewPostgresStore(s.db).InsertJobsTx(ctx, tx, jobs); err != nil {
 		return RunRequest{}, false, err
 	}
 	if err := tx.Commit(); err != nil {

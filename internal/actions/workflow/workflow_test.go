@@ -80,6 +80,17 @@ jobs:
 	}
 }
 
+func TestParseRejectsUnknownNeedsAndCycles(t *testing.T) {
+	for _, body := range []string{
+		"on: push\njobs:\n  build:\n    needs: missing\n    runs-on: ubuntu\n    steps: [{run: test}]\n",
+		"on: push\njobs:\n  a:\n    needs: b\n    runs-on: ubuntu\n    steps: [{run: test}]\n  b:\n    needs: a\n    runs-on: ubuntu\n    steps: [{run: test}]\n",
+	} {
+		if _, err := Parse([]byte(body)); !errors.Is(err, ErrUnknownNeed) && !errors.Is(err, ErrJobCycle) {
+			t.Fatalf("invalid needs graph error = %v", err)
+		}
+	}
+}
+
 func TestTriggerBranchAndPathFilters(t *testing.T) {
 	definition, err := Parse([]byte(`on:
   push:

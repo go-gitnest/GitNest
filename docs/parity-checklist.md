@@ -438,18 +438,18 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] Triggers: `release` and tag triggers — P5
 - [x] Durable run requests persisted before run creation — P5
 - [x] Duplicate event delivery producing exactly one run — P5
-- [ ] Job DAG from `needs` with cycles rejected at parse time — P5
-- [ ] Independent jobs running concurrently under an instance limit — P5
-- [ ] Skipped dependency skipping its dependents — P5
-- [ ] Failure propagation with `if: always()` — P5
+- [x] Job DAG from `needs` with cycles rejected at parse time — P5
+- [x] Independent jobs running concurrently under an instance limit — P5
+- [x] Skipped dependency skipping its dependents — P5
+- [x] Failure propagation with `if: always()` — P5
 
 ### Execution model (P5)
 
-- [ ] Expression language: contexts `github`, `env`, `vars`, `secrets`, `inputs`, `needs`, `job`, `steps`, `runner`, `matrix`, `strategy` — P5
-- [ ] Expression operators and functions (`contains`, `startsWith`, `endsWith`, `format`, `join`, `toJSON`, `fromJSON`, `hashFiles`) — P5
-- [ ] Status functions `success()`, `failure()`, `cancelled()`, `always()` — P5
-- [ ] Bounded `hashFiles` limited to the checked-out workspace — P5
-- [ ] Secret masking including base64, multi-line, and JSON-escaped forms — P5
+- [x] Expression language: contexts `github`, `env`, `vars`, `secrets`, `inputs`, `needs`, `job`, `steps`, `runner`, `matrix`, `strategy` — P5
+- [x] Expression operators and functions (`contains`, `startsWith`, `endsWith`, `format`, `join`, `toJSON`, `fromJSON`, `hashFiles`) — P5
+- [x] Status functions `success()`, `failure()`, `cancelled()`, `always()` — P5
+- [x] Bounded `hashFiles` limited to the checked-out workspace — P5
+- [x] Secret masking including base64, multi-line, and JSON-escaped forms — P5
 - [ ] Matrix with `include` and `exclude` and a hard expansion cap — P5
 - [ ] Matrix values validated to contain no secret material — P5
 - [ ] `run` steps with explicit working directory and environment precedence — P5
