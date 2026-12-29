@@ -115,3 +115,179 @@ button[type="submit"] {
     transition: none !important;
   }
 }
+/* Diff rendering (W3.3). Meaning is carried by the sign column and text labels,
+   not colour alone; tints derive from the existing tokens so both themes and
+   the token-parity check are untouched. */
+.diff-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.diff-toolbar [aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.diff-tree ul {
+  list-style: none;
+  margin: 0;
+  padding-left: 1rem;
+}
+
+.diff-tree > ul {
+  padding-left: 0;
+}
+
+.diff-tree-dir {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.diff-tree-file {
+  border: none;
+  padding: 0.15rem 0.4rem;
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: baseline;
+}
+
+.diff-tree-file.is-active {
+  outline: 1px solid var(--accent);
+}
+
+.diff-file {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin: 0.75rem 0;
+  overflow-x: auto;
+}
+
+.diff-file.is-active {
+  border-color: var(--accent);
+}
+
+.diff-file-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.4rem 0.6rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.diff-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.diff-status {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.diff-count-add {
+  color: var(--accent);
+}
+
+.diff-count-delete {
+  color: var(--danger);
+}
+
+.diff-viewed {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  font-weight: 400;
+}
+
+.diff-summary,
+.diff-truncated {
+  padding: 0.6rem;
+  margin: 0;
+  color: var(--muted);
+}
+
+.diff-truncated {
+  border-left: 3px solid var(--danger);
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.diff-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+}
+
+.diff-table td {
+  padding: 0 0.4rem;
+  vertical-align: top;
+}
+
+.diff-number {
+  width: 3.5rem;
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+}
+
+.diff-sign {
+  width: 1rem;
+  text-align: center;
+  user-select: none;
+}
+
+.diff-code {
+  white-space: pre;
+  tab-size: 4;
+}
+
+.diff-split .diff-code {
+  width: 50%;
+}
+
+.diff-line.is-add,
+.diff-code.is-add {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.diff-line.is-delete,
+.diff-code.is-delete {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.diff-code.is-empty {
+  background: var(--surface);
+}
+
+.diff-hunk td {
+  background: var(--surface);
+  color: var(--muted);
+  padding-top: 0.2rem;
+  padding-bottom: 0.2rem;
+}
+
+.diff-collapsed td {
+  background: var(--surface);
+  text-align: center;
+  padding: 0.2rem;
+}
+
+.diff-whitespace {
+  margin-left: 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0 0.35rem;
+  color: var(--muted);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
