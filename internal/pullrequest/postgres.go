@@ -8,14 +8,25 @@ import (
 	"fmt"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/go-gitnest/GitNest/internal/notifications"
 )
 
 // PostgresStore is the transactional lifecycle store.
 type PostgresStore struct {
-	db *sql.DB
+	db            *sql.DB
+	notifications *notifications.Service
 }
 
 func NewPostgresStore(db *sql.DB) *PostgresStore { return &PostgresStore{db: db} }
+
+// WithNotifications enables inbox delivery for the issue closures a
+// merge performs, in the merge transaction, mirroring the issue store.
+// Without it a merge still closes linked issues and audits the closure;
+// subscribers simply are not fanned out to.
+func (s *PostgresStore) WithNotifications(service *notifications.Service) *PostgresStore {
+	s.notifications = service
+	return s
+}
 
 const pullRequestReadColumns = `pull_requests.id, pull_requests.repository_id,
 	pull_requests.number, pull_requests.author_id, pull_requests.title,
@@ -142,6 +153,9 @@ func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (PullRequ
 	}
 	created.DiffVersion = created.CurrentDiffVersion
 	if err := recordEvent(ctx, tx, input.Event); err != nil {
+		return PullRequest{}, err
+	}
+	if err := syncLinkedIssuesTx(ctx, tx, created, input.AuthorID, input.LinkedIssues); err != nil {
 		return PullRequest{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -354,6 +368,11 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (PullRequest,
 		return PullRequest{}, err
 	}
 	updated.DiffVersion = updated.CurrentDiffVersion
+	if input.SyncLinkedIssues {
+		if err := syncLinkedIssuesTx(ctx, tx, updated, input.ActorID, input.LinkedIssues); err != nil {
+			return PullRequest{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return PullRequest{}, fmt.Errorf("commit pull-request edit: %w", err)
 	}
@@ -441,26 +460,56 @@ func (s *PostgresStore) SetDraft(ctx context.Context, input StoreSetDraft) (Pull
 	return updated, nil
 }
 
-func (s *PostgresStore) Timeline(ctx context.Context, pullRequestID string) ([]TimelineEvent, error) {
+func (s *PostgresStore) Timeline(ctx context.Context, pullRequestID string) ([]TimelineRow, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("pull-request store is not configured")
 	}
+	// Lifecycle events come from the audit ledger; linked-issue and
+	// reference events come from the relationship rows themselves, so
+	// the two timelines are projections of one record rather than two
+	// copies that can drift. The service filters linked rows by the
+	// reader's access to the issue's repository.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT e.id, e.action, COALESCE(e.actor_id::text, ''), COALESCE(u.username, ''), e.created_at
-		FROM audit_events e LEFT JOIN users u ON u.id = e.actor_id
-		WHERE e.scope_type = 'pull_request' AND e.scope_id = $1
-		ORDER BY e.created_at, e.id`, pullRequestID)
+		SELECT event.id AS event_id,
+		       event.action AS event_action,
+		       COALESCE(event.actor_id::text, '') AS event_actor_id,
+		       COALESCE(actor.username, '') AS event_actor_name,
+		       event.created_at AS event_created_at,
+		       '' AS linked_owner,
+		       '' AS linked_repository,
+		       0 AS linked_number,
+		       '' AS linked_repository_id
+		FROM audit_events AS event
+		LEFT JOIN users AS actor ON actor.id = event.actor_id
+		WHERE event.scope_type = 'pull_request' AND event.scope_id = $1
+		UNION ALL
+		SELECT link.id AS event_id,
+		       CASE WHEN link.explicit OR link.closing_keyword THEN 'linked' ELSE 'referenced' END AS event_action,
+		       COALESCE(link.created_by::text, '') AS event_actor_id,
+		       COALESCE(actor.username, '') AS event_actor_name,
+		       link.created_at AS event_created_at,
+		       COALESCE(owner.username, '') AS linked_owner,
+		       issue_repository.name AS linked_repository,
+		       link.issue_number AS linked_number,
+		       link.issue_repository_id::text AS linked_repository_id
+		FROM linked_issues AS link
+		JOIN repositories AS issue_repository ON issue_repository.id = link.issue_repository_id
+		LEFT JOIN users AS owner ON owner.id = issue_repository.owner_id
+		LEFT JOIN users AS actor ON actor.id = link.created_by
+		WHERE link.pull_request_id = $1
+		ORDER BY event_created_at, event_id`, pullRequestID)
 	if err != nil {
 		return nil, fmt.Errorf("read pull-request timeline: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var events []TimelineEvent
+	var events []TimelineRow
 	for rows.Next() {
-		var event TimelineEvent
-		if err := rows.Scan(&event.ID, &event.Action, &event.ActorID, &event.ActorName, &event.CreatedAt); err != nil {
+		var row TimelineRow
+		if err := rows.Scan(&row.ID, &row.Action, &row.ActorID, &row.ActorName, &row.CreatedAt,
+			&row.Owner, &row.Repository, &row.Number, &row.LinkedRepositoryID); err != nil {
 			return nil, fmt.Errorf("read pull-request timeline event: %w", err)
 		}
-		events = append(events, event)
+		events = append(events, row)
 	}
 	return events, rows.Err()
 }

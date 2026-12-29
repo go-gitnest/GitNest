@@ -221,7 +221,14 @@ func (s *PostgresStore) completePendingMerge(ctx context.Context, tx *sql.Tx, pr
 		attempt.Method = MergeMethodCommit
 	}
 	var snapshot MergeabilitySnapshot
-	var access AccessService
+	// The access decision shares the publication transaction in both
+	// directions: the fresh merge re-checks write access through it
+	// before publishing, and recording the merge checks the merging
+	// actor's write access in each linked issue's repository before
+	// closing it. Reconciliation needs the second even though its
+	// publication callback asks nothing.
+	access := repository.NewService(repository.NewPostgresStore(s.db).WithAccessTransaction(tx)).
+		WithOrganizationAccess(organizations.NewService(organizations.NewPostgresStore(s.db).WithAccessTransaction(tx)))
 	var methods AllowedMergeMethods
 	if attemptID != "" {
 		if attempt.ID != attemptID {
@@ -241,8 +248,6 @@ func (s *PostgresStore) completePendingMerge(ctx context.Context, tx *sql.Tx, pr
 		if err != nil {
 			return PullRequest{}, err
 		}
-		access = repository.NewService(repository.NewPostgresStore(s.db).WithAccessTransaction(tx)).
-			WithOrganizationAccess(organizations.NewService(organizations.NewPostgresStore(s.db).WithAccessTransaction(tx)))
 		if attempt.ScheduledMerge != nil {
 			active, err := scheduledMergeActive(ctx, tx, pr.ID, *attempt.ScheduledMerge)
 			if err != nil {
@@ -273,10 +278,10 @@ func (s *PostgresStore) completePendingMerge(ctx context.Context, tx *sql.Tx, pr
 		pr.mergePending = false
 		return pr, nil
 	}
-	return recordMerge(ctx, tx, pr, attempt)
+	return s.recordMerge(ctx, tx, access, pr, attempt)
 }
 
-func recordMerge(ctx context.Context, tx *sql.Tx, pr PullRequest, attempt MergeAttempt) (PullRequest, error) {
+func (s *PostgresStore) recordMerge(ctx context.Context, tx *sql.Tx, access AccessService, pr PullRequest, attempt MergeAttempt) (PullRequest, error) {
 	merged, err := readPullRequest(tx.QueryRowContext(ctx, `
 		UPDATE pull_requests
 		SET state = 'merged', merge_commit_oid = $2, merged_at = $3, merged_by = $4,
@@ -287,12 +292,29 @@ func recordMerge(ctx context.Context, tx *sql.Tx, pr PullRequest, attempt MergeA
 	if err != nil {
 		return PullRequest{}, fmt.Errorf("record pull-request merge: %w", err)
 	}
+	// Closing linked issues is part of recording the merge, in this
+	// transaction: a merge that committed without its closures, or
+	// closures that committed without the merge, would each be a state
+	// no later step could distinguish from intent.
+	closedIssues, err := s.closeLinkedIssuesTx(ctx, tx, access, pr, attempt)
+	if err != nil {
+		return PullRequest{}, err
+	}
 	detail := map[string]any{
 		"repository_id": pr.RepositoryID, "number": pr.Number, "base_oid": pr.ResolvedBaseOID,
 		"head_oid": pr.ResolvedHeadOID, "merge_commit_oid": attempt.CommitOID, "method": attempt.Method,
 	}
 	if attempt.Method == MergeMethodRebase {
 		detail["replayed_commit_oids"] = attempt.ReplayedCommitOIDs
+	}
+	if len(closedIssues) > 0 {
+		closed := make([]map[string]any, 0, len(closedIssues))
+		for _, issue := range closedIssues {
+			closed = append(closed, map[string]any{
+				"repository_id": issue.RepositoryID, "number": issue.Number,
+			})
+		}
+		detail["closed_linked_issues"] = closed
 	}
 	if err := recordEvent(ctx, tx, audit.Event{
 		Action: audit.ActionPullRequestMerged, ActorID: attempt.ActorID, ActorKind: attempt.ActorKind,

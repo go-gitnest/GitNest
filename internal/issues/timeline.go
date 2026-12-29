@@ -13,6 +13,10 @@ const (
 	Commented       = "commented"
 	Referenced      = "referenced"
 	CrossReferenced = "cross-referenced"
+	// Linked names a pull request that linked this issue explicitly or
+	// with a closing keyword, as opposed to merely mentioning it. The
+	// pull-request timeline uses the same spelling from the other side.
+	Linked = "linked"
 )
 
 // TimelineEvent is safe to project to a reader. Only the other end of a
@@ -25,12 +29,23 @@ type TimelineEvent struct {
 	Owner, Repository string
 	Number            int64
 	CommentNumber     int
+	// ClosedByPullRequest* name the pull request whose merge closed
+	// this issue, on the issue.closed event that merge produced. They
+	// are blanked for a reader who cannot read the pull request's
+	// repository: the closure itself is this issue's history, but the
+	// identity of a private pull request is not.
+	ClosedByPullRequestOwner      string
+	ClosedByPullRequestRepository string
+	ClosedByPullRequestNumber     int64
 }
 
 // TimelineRow includes internal keys needed for pagination and access checks.
 type TimelineRow struct {
 	TimelineEvent
 	ID, LinkedRepositoryID string
+	// ClosedByPullRequestRepositoryID is the access-check key for the
+	// attribution above. It never reaches a reader.
+	ClosedByPullRequestRepositoryID string
 }
 
 type TimelineInput struct {
@@ -57,6 +72,19 @@ func (s *Service) Timeline(ctx context.Context, input TimelineInput) (TimelinePa
 	size = min(size, MaxPageSize)
 	page := TimelinePage{Events: make([]TimelineEvent, 0, size)}
 	visible := map[string]bool{issue.RepositoryID: true}
+	canRead := func(repositoryID string) (bool, error) {
+		allowed, checked := visible[repositoryID]
+		if checked {
+			return allowed, nil
+		}
+		_, _, err := s.require(ctx, input.Actor, repositoryID, repository.LevelRead)
+		if err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrForbidden) {
+			return false, err
+		}
+		allowed = err == nil
+		visible[repositoryID] = allowed
+		return allowed, nil
+	}
 	var after *Cursor
 	seen := 0
 	for {
@@ -66,17 +94,25 @@ func (s *Service) Timeline(ctx context.Context, input TimelineInput) (TimelinePa
 		}
 		for _, row := range rows {
 			if id := row.LinkedRepositoryID; id != "" {
-				allowed, checked := visible[id]
-				if !checked {
-					_, _, err := s.require(ctx, input.Actor, id, repository.LevelRead)
-					if err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrForbidden) {
-						return TimelinePage{}, err
-					}
-					allowed = err == nil
-					visible[id] = allowed
+				allowed, err := canRead(id)
+				if err != nil {
+					return TimelinePage{}, err
 				}
 				if !allowed {
 					continue
+				}
+			}
+			if id := row.ClosedByPullRequestRepositoryID; id != "" {
+				allowed, err := canRead(id)
+				if err != nil {
+					return TimelinePage{}, err
+				}
+				if !allowed {
+					// The closure stays; only the private pull
+					// request's identity is withheld.
+					row.ClosedByPullRequestOwner = ""
+					row.ClosedByPullRequestRepository = ""
+					row.ClosedByPullRequestNumber = 0
 				}
 			}
 			if seen/size+1 < input.Page {

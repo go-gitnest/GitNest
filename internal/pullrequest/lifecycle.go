@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
 	"github.com/google/uuid"
 )
@@ -138,6 +139,11 @@ type StoreCreate struct {
 	Comparison   Comparison
 	Draft        bool
 	Event        audit.Event
+	// LinkedIssues are the issues the body names, resolved by the
+	// service. The store records them in the creating transaction and
+	// drops a target that resolves to the pull request itself, whose
+	// number only the store knows.
+	LinkedIssues []LinkedTarget
 }
 
 // StoreEdit carries the complete new projection. Comparison is nil for a
@@ -153,6 +159,14 @@ type StoreEdit struct {
 	Body            string
 	ExpectedVersion int
 	Comparison      *Comparison
+	// SyncLinkedIssues replaces the body-derived linked-issue marks
+	// with LinkedIssues in the edit transaction. It is set only when
+	// the body changed: a comparison refresh carries the same body
+	// through an actor who may not resolve every qualified reference
+	// in it, and must not erase links it cannot see. Explicit links
+	// are never touched by a body sync.
+	SyncLinkedIssues bool
+	LinkedIssues     []LinkedTarget
 }
 
 type StoreSetState struct {
@@ -200,17 +214,39 @@ type Page struct {
 
 func SortKeyOf(pr PullRequest) Cursor { return Cursor{CreatedAt: pr.CreatedAt, ID: pr.ID} }
 
+// Timeline actions for linked issues. A plain body mention is a
+// reference; an explicit link or a closing keyword is a link. The issue
+// timeline uses the same two spellings from the other side.
+const (
+	TimelineActionReferenced = "referenced"
+	TimelineActionLinked     = "linked"
+)
+
 // TimelineEvent is a lifecycle event projected for a pull-request reader.
+// Owner, Repository, and Number name the other end of a linked-issue or
+// reference event and are empty for lifecycle events.
 type TimelineEvent struct {
 	ID        string
 	Action    string
 	ActorID   string
 	ActorName string
 	CreatedAt time.Time
+	Owner     string
+	// Repository is the linked issue's repository name.
+	Repository string
+	Number     int64
+}
+
+// TimelineRow carries the linked repository's identifier for the
+// service's per-reader visibility check, mirroring issues.TimelineRow.
+// It never reaches a reader.
+type TimelineRow struct {
+	TimelineEvent
+	LinkedRepositoryID string
 }
 
 type TimelineStore interface {
-	Timeline(context.Context, string) ([]TimelineEvent, error)
+	Timeline(context.Context, string) ([]TimelineRow, error)
 }
 
 // LifecycleService implements pull-request creation and lifecycle use cases.
@@ -218,6 +254,7 @@ type LifecycleService struct {
 	access     AccessService
 	store      LifecycleStore
 	comparison ComparisonService
+	refs       *references.Service
 }
 
 // PullRequestService names the lifecycle service in application wiring.
@@ -309,6 +346,10 @@ func (s *LifecycleService) Create(ctx context.Context, input CreateInput) (PullR
 	if comparison.MergeBaseOID == "" {
 		comparison.MergeBaseOID = comparison.MergeBase
 	}
+	targets, err := s.bodyTargets(ctx, input.Actor, baseID, input.Body)
+	if err != nil {
+		return PullRequest{}, err
+	}
 	id := newPullRequestIdentifier()
 	comparison.PullRequestID = id
 	if comparison.PatchFingerprint == "" {
@@ -322,6 +363,7 @@ func (s *LifecycleService) Create(ctx context.Context, input CreateInput) (PullR
 	return s.store.Create(ctx, StoreCreate{
 		ID: id, RepositoryID: baseID, AuthorID: input.Actor.UserID,
 		Title: title, Body: input.Body, Comparison: comparison, Draft: input.Draft, Event: event,
+		LinkedIssues: targets,
 	})
 }
 
@@ -583,10 +625,24 @@ func (s *LifecycleService) Edit(ctx context.Context, input EditInput) (PullReque
 	if expected < 1 {
 		expected = existing.Version
 	}
+	// A merged pull request's closing was applied exactly once, at
+	// merge time. Editing its body afterwards must not record new
+	// closing intent that can never be applied, so the body-derived
+	// marks freeze at the merge.
+	syncLinked := body != existing.Body && existing.State != StateMerged
+	var targets []LinkedTarget
+	if syncLinked {
+		var err error
+		targets, err = s.bodyTargets(ctx, input.Actor, input.RepositoryID, body)
+		if err != nil {
+			return PullRequest{}, err
+		}
+	}
 	actorID, actorKind, _, _ := audit.Actor(input.Actor.UserID, input.Actor.IsInstanceAdmin, input.Request)
 	return s.store.Edit(ctx, StoreEdit{
 		RepositoryID: input.RepositoryID, Number: input.Number, ActorID: actorID, ActorKind: actorKind,
 		Title: title, Body: body, ExpectedVersion: expected, Comparison: comparison,
+		SyncLinkedIssues: syncLinked, LinkedIssues: targets,
 	})
 }
 
@@ -685,7 +741,33 @@ func (s *LifecycleService) Timeline(ctx context.Context, input GetInput) ([]Time
 	if err != nil {
 		return nil, err
 	}
-	return store.Timeline(ctx, pr.ID)
+	rows, err := store.Timeline(ctx, pr.ID)
+	if err != nil {
+		return nil, err
+	}
+	// A linked issue in a repository this reader cannot read is omitted
+	// from the timeline entirely, the same invisibility its reference
+	// gets in the rendered body.
+	visible := map[string]bool{pr.RepositoryID: true}
+	events := make([]TimelineEvent, 0, len(rows))
+	for _, row := range rows {
+		if id := row.LinkedRepositoryID; id != "" {
+			allowed, checked := visible[id]
+			if !checked {
+				_, _, err := s.require(ctx, input.Actor, id, repository.LevelRead)
+				if err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrForbidden) {
+					return nil, err
+				}
+				allowed = err == nil
+				visible[id] = allowed
+			}
+			if !allowed {
+				continue
+			}
+		}
+		events = append(events, row.TimelineEvent)
+	}
+	return events, nil
 }
 
 func (s *LifecycleService) authorizeChange(ctx context.Context, actor repository.Principal, repoID string, number int64) (PullRequest, repository.Level, error) {
