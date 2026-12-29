@@ -309,7 +309,7 @@ export function RepositorySettings({ t, signedIn, owner, repo, confirmationWord 
           ) : null}
         </p>
 
-        <p>
+        <p className="form-actions">
           <button type="submit" disabled={saving} aria-busy={saving}>
             {saving ? t('app.settings.saving') : t('app.settings.save')}
           </button>
@@ -329,7 +329,7 @@ export function RepositorySettings({ t, signedIn, owner, repo, confirmationWord 
             <li key={grant.login}>
               <span className="collaborator-name">{grant.login}</span>
               <span className="collaborator-role">{t(`role.${grant.role_name}`)}</span>
-              <button type="button" onClick={() => void removeCollaborator(grant.login)}>
+              <button type="button" className="collaborator-remove" onClick={() => void removeCollaborator(grant.login)}>
                 {t('app.settings.remove', grant.login)}
               </button>
             </li>
@@ -337,7 +337,7 @@ export function RepositorySettings({ t, signedIn, owner, repo, confirmationWord 
         </ul>
       )}
 
-      <form onSubmit={addCollaborator}>
+      <form className="add-collaborator" onSubmit={addCollaborator}>
         <p>
           <label htmlFor={collaboratorId}>{t('app.settings.collaborator')}</label>
           <input
@@ -360,7 +360,7 @@ export function RepositorySettings({ t, signedIn, owner, repo, confirmationWord 
             ))}
           </select>
         </p>
-        <p>
+        <p className="form-actions">
           <button type="submit" disabled={adding} aria-busy={adding}>
             {adding ? t('app.settings.adding') : t('app.settings.add')}
           </button>
