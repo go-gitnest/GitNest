@@ -406,7 +406,7 @@ func validateOAuthVerifier(challenge, verifier string) error {
 }
 
 func requireInteractiveUser(actor User) error {
-	if actor.ID == "" || actor.Status == StatusDisabled || actor.TokenCredential != nil {
+	if actor.ID == "" || actor.Status == StatusDisabled || actor.TokenCredential != nil || actor.MachineOrganizationID != "" {
 		return ErrInteractiveRequired
 	}
 	return nil

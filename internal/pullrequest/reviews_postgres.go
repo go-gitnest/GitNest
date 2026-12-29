@@ -127,6 +127,9 @@ func (s *PostgresStore) CreateReview(ctx context.Context, input StoreCreateRevie
 	if err := audit.Record(ctx, tx, input.Event); err != nil {
 		return Review{}, fmt.Errorf("record pull-request review event: %w", err)
 	}
+	if err := enqueueReviewWebhook(ctx, tx, created); err != nil {
+		return Review{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return Review{}, fmt.Errorf("commit review submission: %w", err)
 	}

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/go-gitnest/GitNest/internal/audit"
 )
 
 // The personal access token service.
@@ -55,6 +57,19 @@ type CreatedToken struct {
 // the row rather than here: a foreign key would refuse the insert, but only a read tells
 // the caller *why*.
 func (s *Service) CreateToken(ctx context.Context, input CreateTokenInput) (CreatedToken, error) {
+	return s.createToken(ctx, input, "", nil)
+}
+
+// CreateManagedMachineToken issues a token after the organization service has
+// checked the issuer's ownership. The store rechecks the machine binding.
+func (s *Service) CreateManagedMachineToken(ctx context.Context, input CreateTokenInput, organizationID string, event audit.Event) (CreatedToken, error) {
+	if organizationID == "" {
+		return CreatedToken{}, ErrInvalidCredentials
+	}
+	return s.createToken(ctx, input, organizationID, &event)
+}
+
+func (s *Service) createToken(ctx context.Context, input CreateTokenInput, machineOrganizationID string, event *audit.Event) (CreatedToken, error) {
 	normalized, err := NewTokenInput{
 		UserID: input.ActorID, Name: input.Name, Scopes: input.Scopes,
 		Kind: input.Kind, TokenKind: input.TokenKind, ExpiresAt: input.ExpiresAt,
@@ -79,6 +94,9 @@ func (s *Service) CreateToken(ctx context.Context, input CreateTokenInput) (Crea
 	if account.Status != StatusActive {
 		return CreatedToken{}, ErrAccountDisabled
 	}
+	if account.MachineOrganizationID != machineOrganizationID {
+		return CreatedToken{}, ErrInvalidCredentials
+	}
 
 	value, digest, err := NewToken()
 	if err != nil {
@@ -86,17 +104,19 @@ func (s *Service) CreateToken(ctx context.Context, input CreateTokenInput) (Crea
 	}
 
 	created, err := s.store.CreateToken(ctx, NewTokenRecord{
-		ID:              newTokenIdentifier(),
-		UserID:          normalized.UserID,
-		Name:            normalized.Name,
-		TokenPrefix:     PrefixOf(value),
-		TokenHash:       digest,
-		Scopes:          normalized.Scopes,
-		Kind:            normalized.Kind,
-		ExpiresAt:       normalized.ExpiresAt,
-		Selector:        normalized.Selector,
-		SelectorOwnerID: normalized.SelectorOwnerID,
-		Permissions:     normalized.Permissions,
+		ID:                    newTokenIdentifier(),
+		UserID:                normalized.UserID,
+		Name:                  normalized.Name,
+		TokenPrefix:           PrefixOf(value),
+		TokenHash:             digest,
+		Scopes:                normalized.Scopes,
+		Kind:                  normalized.Kind,
+		ExpiresAt:             normalized.ExpiresAt,
+		Selector:              normalized.Selector,
+		SelectorOwnerID:       normalized.SelectorOwnerID,
+		Permissions:           normalized.Permissions,
+		MachineOrganizationID: machineOrganizationID,
+		Audit:                 event,
 	})
 	if err != nil {
 		return CreatedToken{}, err

@@ -82,6 +82,9 @@ type AppAuthentication struct {
 
 func (a AppAuthentication) App() GitHubApp { return a.app }
 
+// InternalID identifies the app that authenticated this request.
+func (a AppAuthentication) InternalID() string { return a.appID }
+
 type Installation struct {
 	ID              int64
 	AppID           int64

@@ -3,11 +3,13 @@ package ssh
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"sync"
 	"time"
 
+	"github.com/go-gitnest/GitNest/internal/gittransport"
 	"github.com/go-gitnest/GitNest/internal/identity"
 	platformgit "github.com/go-gitnest/GitNest/internal/platform/git"
 	"github.com/go-gitnest/GitNest/internal/platform/storage"
@@ -26,6 +28,11 @@ type accountKeys interface {
 	UseSSHKey(context.Context, cryptossh.PublicKey) (identity.User, error)
 }
 
+type deployKeys interface {
+	CheckDeployKey(context.Context, cryptossh.PublicKey) error
+	UseDeployKey(context.Context, cryptossh.PublicKey) (repository.Principal, error)
+}
+
 type ownerLookup interface {
 	OwnerByUsername(context.Context, string) (identity.User, error)
 }
@@ -41,10 +48,22 @@ type gitRunner interface {
 type Server struct {
 	config       cryptossh.ServerConfig
 	keys         accountKeys
+	deployKeys   deployKeys
 	owners       ownerLookup
 	repositories repositoryAccess
 	layout       *storage.Layout
 	runner       gitRunner
+	pushEvents   *gittransport.PushEvents
+}
+
+func (s *Server) WithDeployKeys(keys deployKeys) *Server {
+	s.deployKeys = keys
+	return s
+}
+
+func (s *Server) WithPushEvents(events *gittransport.PushEvents) *Server {
+	s.pushEvents = events
+	return s
 }
 
 func NewServer(hostKey cryptossh.Signer, keys accountKeys, owners ownerLookup, repositories repositoryAccess, layout *storage.Layout, runner gitRunner) *Server {
@@ -101,16 +120,34 @@ func (s *Server) serveConnection(ctx context.Context, conn net.Conn) {
 	deadline, _ := authCtx.Deadline()
 	_ = conn.SetDeadline(deadline)
 	config := s.config
-	var user identity.User
+	var principal repository.Principal
 	config.PublicKeyCallback = func(metadata cryptossh.ConnMetadata, key cryptossh.PublicKey) (*cryptossh.Permissions, error) {
-		if metadata.User() != "git" || s.keys.CheckSSHKey(authCtx, key) != nil {
+		if metadata.User() != "git" {
+			return nil, identity.ErrInvalidCredentials
+		}
+		if s.deployKeys != nil {
+			err := s.deployKeys.CheckDeployKey(authCtx, key)
+			if err == nil {
+				return &cryptossh.Permissions{Extensions: map[string]string{"key_kind": "deploy"}}, nil
+			}
+			if !errors.Is(err, identity.ErrInvalidCredentials) {
+				return nil, identity.ErrInvalidCredentials
+			}
+		}
+		if s.keys == nil || s.keys.CheckSSHKey(authCtx, key) != nil {
 			return nil, identity.ErrInvalidCredentials
 		}
 		return nil, nil
 	}
-	config.VerifiedPublicKeyCallback = func(_ cryptossh.ConnMetadata, key cryptossh.PublicKey, _ *cryptossh.Permissions, _ string) (*cryptossh.Permissions, error) {
+	config.VerifiedPublicKeyCallback = func(_ cryptossh.ConnMetadata, key cryptossh.PublicKey, offered *cryptossh.Permissions, _ string) (*cryptossh.Permissions, error) {
 		var err error
-		user, err = s.keys.UseSSHKey(authCtx, key)
+		if offered != nil && offered.Extensions["key_kind"] == "deploy" {
+			principal, err = s.deployKeys.UseDeployKey(authCtx, key)
+		} else {
+			var user identity.User
+			user, err = s.keys.UseSSHKey(authCtx, key)
+			principal = repository.PrincipalForUser(user)
+		}
 		if err != nil {
 			return nil, identity.ErrInvalidCredentials
 		}
@@ -142,7 +179,7 @@ func (s *Server) serveConnection(ctx context.Context, conn net.Conn) {
 		}
 		accepted = true
 		session.Go(func() {
-			s.serveSession(ctx, conn, channel, requests, repository.User(user.ID, user.IsAdmin))
+			s.serveSession(ctx, conn, channel, requests, principal)
 		})
 	}
 }
@@ -214,5 +251,5 @@ func (s *Server) dispatch(ctx context.Context, conn net.Conn, channel cryptossh.
 	defer stop()
 	deadline, _ := ctx.Deadline()
 	_ = conn.SetDeadline(deadline)
-	s.runGit(ctx, channel, path, command, protocol, input)
+	s.runGit(ctx, channel, path, served, principal, command, protocol, input)
 }

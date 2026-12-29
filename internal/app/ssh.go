@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/go-gitnest/GitNest/internal/config"
+	"github.com/go-gitnest/GitNest/internal/gittransport"
 	"github.com/go-gitnest/GitNest/internal/identity"
 	"github.com/go-gitnest/GitNest/internal/organizations"
 	platformgit "github.com/go-gitnest/GitNest/internal/platform/git"
@@ -43,6 +44,7 @@ func RunSSH(ctx context.Context, cfg config.Config) error {
 	orgs := organizations.NewService(organizations.NewPostgresStore(db.DB))
 	owners := ownerLookup{accounts: accounts, orgs: orgs}
 	repositories := repository.NewService(repository.NewPostgresStore(db.DB)).WithOrganizationAccess(orgs)
+	repositoryStore := repository.NewPostgresStore(db.DB)
 	layout, err := storage.NewLayout(cfg.RepoRoot, cfg.TmpRoot)
 	if err != nil {
 		return err
@@ -51,7 +53,13 @@ func RunSSH(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return fmt.Errorf("prepare the Git command runner: %w", err)
 	}
-	server := gitssh.NewServer(signer, keys, owners, repositories, layout, runner)
+	deployKeys := repository.NewDeployKeyService(repositoryStore, repositories)
+	server := gitssh.NewServer(signer, keys, owners, repositories, layout, runner).WithDeployKeys(deployKeys)
+	if pushEvents, pushErr := gittransport.NewPushEvents(db.DB, layout, runner.Binary()); pushErr == nil {
+		server.WithPushEvents(pushEvents)
+	} else {
+		return fmt.Errorf("prepare SSH push event journal: %w", pushErr)
+	}
 	var network net.ListenConfig
 	listener, err := network.Listen(ctx, "tcp", cfg.SSHListen)
 	if err != nil {

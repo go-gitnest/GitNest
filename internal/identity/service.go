@@ -133,7 +133,7 @@ func (s *Service) Login(ctx context.Context, input LoginInput) (Credentials, err
 	// The password is verified even for a disabled account, so a disabled
 	// account does not answer faster than an enabled one.
 	ok, err := VerifyPassword(hash, input.Password)
-	if err != nil || !ok {
+	if err != nil || !ok || user.MachineOrganizationID != "" {
 		return Credentials{}, s.rejectLogin(input.Source)
 	}
 	if user.Status != StatusActive {
@@ -198,7 +198,14 @@ func (s *Service) ResolveSession(ctx context.Context, sessionToken string) (User
 	if sessionToken == "" {
 		return User{}, Session{}, nil, ErrInvalidToken
 	}
-	return s.store.FindSessionByToken(ctx, HashToken(sessionToken))
+	user, session, digest, err := s.store.FindSessionByToken(ctx, HashToken(sessionToken))
+	if err != nil {
+		return User{}, Session{}, nil, err
+	}
+	if user.MachineOrganizationID != "" {
+		return User{}, Session{}, nil, ErrInvalidToken
+	}
+	return user, session, digest, nil
 }
 
 // Logout revokes the presented browser session or personal access token through

@@ -24,6 +24,9 @@ func (s *PostgresStore) CreateSSHKey(ctx context.Context, key SSHKey, event audi
 		return SSHKey{}, fmt.Errorf("begin SSH key registration: %w", err)
 	}
 	defer tx.Rollback()
+	if err := LockSSHKeyFingerprint(ctx, tx, key.Fingerprint, true); err != nil {
+		return SSHKey{}, err
+	}
 	created, err := scanSSHKey(tx.QueryRowContext(ctx, `
 		INSERT INTO ssh_keys (id, user_id, title, key_type, fingerprint, public_key)
 		SELECT $1, id, $3, $4, $5, $6 FROM users WHERE id = $2 AND status = 'active'
@@ -114,8 +117,9 @@ func (s *PostgresStore) UseSSHKey(ctx context.Context, fingerprint string) (User
 		UPDATE ssh_keys k SET last_used_at = clock_timestamp()
 		FROM users u WHERE k.fingerprint = $1 AND k.revoked_at IS NULL
 			AND u.id = k.user_id AND u.status = 'active'
-		RETURNING u.id, u.username, u.email, u.status, u.is_admin, u.created_at`, fingerprint).
-		Scan(&user.ID, &user.Username, &user.Email, &user.Status, &user.IsAdmin, &user.CreatedAt)
+		RETURNING u.id, u.username, u.email, u.status, u.is_admin, u.created_at,
+		          COALESCE(u.machine_organization_id::text, '') AS machine_organization_id`, fingerprint).
+		Scan(&user.ID, &user.Username, &user.Email, &user.Status, &user.IsAdmin, &user.CreatedAt, &user.MachineOrganizationID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrInvalidCredentials
 	}
@@ -123,4 +127,25 @@ func (s *PostgresStore) UseSSHKey(ctx context.Context, fingerprint string) (User
 		return User{}, fmt.Errorf("resolve SSH key: %w", err)
 	}
 	return user, nil
+}
+
+// LockSSHKeyFingerprint serializes account and deploy-key registrations for a
+// fingerprint. Each table's unique constraint handles same-kind collisions.
+// A key offered for SSH must have one unambiguous credential kind.
+func LockSSHKeyFingerprint(ctx context.Context, tx *sql.Tx, fingerprint string, accountKey bool) error {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 42014))`, fingerprint); err != nil {
+		return err
+	}
+	other := `SELECT EXISTS (SELECT 1 FROM ssh_keys WHERE fingerprint = $1) AS duplicate`
+	if accountKey {
+		other = `SELECT EXISTS (SELECT 1 FROM deploy_keys WHERE fingerprint = $1) AS duplicate`
+	}
+	var exists bool
+	if err := tx.QueryRowContext(ctx, other, fingerprint).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return ErrDuplicateSSHKey
+	}
+	return nil
 }

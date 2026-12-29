@@ -42,6 +42,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-gitnest/GitNest/internal/gittransport"
 	"github.com/go-gitnest/GitNest/internal/identity"
 	platformgit "github.com/go-gitnest/GitNest/internal/platform/git"
 	"github.com/go-gitnest/GitNest/internal/platform/ratelimit"
@@ -154,6 +155,12 @@ type Handler struct {
 	// outcome.
 	log         func(message string, attributes ...any)
 	rateLimiter *ratelimit.Service
+	pushEvents  *gittransport.PushEvents
+}
+
+func (h *Handler) WithPushEvents(events *gittransport.PushEvents) *Handler {
+	h.pushEvents = events
+	return h
 }
 
 // NewHandler returns a handler wired to the runner, the storage layout, the two

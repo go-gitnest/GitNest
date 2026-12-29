@@ -82,6 +82,8 @@ const (
 	// KindUser is an authenticated account.
 	KindUser            PrincipalKind = "user"
 	KindAppInstallation PrincipalKind = "app_installation"
+	KindMachineUser     PrincipalKind = "machine_user"
+	KindDeployKey       PrincipalKind = "deploy_key"
 )
 
 // CredentialKind identifies a credential restriction carried by a principal.
@@ -133,6 +135,7 @@ type Principal struct {
 	IsInstanceAdmin    bool
 	TokenAuthorization *TokenAuthorization
 	installation       *identity.InstallationCredential
+	deployKey          *DeployKeyCredential
 }
 
 // Anonymous is the principal of a caller with no credential.
@@ -161,7 +164,16 @@ func TokenUser(id string, isInstanceAdmin bool, kind CredentialKind, scopes []st
 
 // IsAnonymous reports whether the principal has no credential.
 func (p Principal) IsAnonymous() bool {
-	return (p.Kind != KindUser || p.UserID == "") && p.Kind != KindAppInstallation
+	switch p.Kind {
+	case KindUser, KindMachineUser:
+		return p.UserID == ""
+	case KindAppInstallation:
+		return p.installation == nil
+	case KindDeployKey:
+		return p.deployKey == nil
+	default:
+		return true
+	}
 }
 
 // Repository is repository metadata.

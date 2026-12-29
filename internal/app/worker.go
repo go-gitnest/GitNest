@@ -21,6 +21,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/platform/storage"
 	"github.com/go-gitnest/GitNest/internal/pullrequest"
 	"github.com/go-gitnest/GitNest/internal/repository"
+	"github.com/go-gitnest/GitNest/internal/webhooks"
 )
 
 // RunWorker runs the durable background workers: the e-mail dispatcher and
@@ -45,6 +46,13 @@ func RunWorker(ctx context.Context, cfg config.Config) error {
 		return err
 	}
 	loops := []func(context.Context) error{mergeWorkers.run}
+	webhookKey := webhookSecretKey(cfg.SecretKey, cfg.DataDir)
+	webhookCipher, err := webhooks.NewSecretCipher(webhookKey[:])
+	if err != nil {
+		return fmt.Errorf("prepare webhook worker secret protection: %w", err)
+	}
+	webhookWorker := webhooks.NewWorker(db.DB, webhookCipher, webhooks.NewHTTPClient(nil))
+	loops = append(loops, func(ctx context.Context) error { return webhookWorker.Run(ctx, workerInterval) })
 
 	// E-mail is the optional half: an instance without SMTP configured
 	// still needs its merge workers, so an unset SMTP host skips the

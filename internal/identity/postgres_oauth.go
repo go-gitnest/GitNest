@@ -78,6 +78,9 @@ func (s *PostgresStore) FindOAuthApp(ctx context.Context, clientID string) (OAut
 
 func (s *PostgresStore) RecordOAuthConsent(ctx context.Context, actor User, appID string, input OAuthAuthorizeRequest, scopes []string, codeHash []byte, expiresAt time.Time, request audit.RequestContext) error {
 	return s.credentialTransaction(ctx, func(tx *sql.Tx) error {
+		if _, err := activeUserOwner(ctx, tx, actor.ID); err != nil {
+			return err
+		}
 		if err := lockOAuthApp(ctx, tx, appID); err != nil {
 			return err
 		}
@@ -136,7 +139,7 @@ func (s *PostgresStore) ExchangeOAuthCode(ctx context.Context, appID string, inp
 			JOIN oauth_authorizations a ON a.id = c.authorization_id
 			JOIN users u ON u.id = a.user_id
 			WHERE c.code_hash = $1 AND c.app_id = $2 AND c.expires_at > $3 AND c.used_at IS NULL
-			  AND a.revoked_at IS NULL AND u.status = 'active'`,
+			  AND a.revoked_at IS NULL AND u.status = 'active' AND u.machine_organization_id IS NULL`,
 			HashToken(input.Code), appID, now).Scan(&authorizationID, &userID, &redirect, &challenge, &scopes)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrOAuthInvalidGrant
@@ -179,6 +182,7 @@ func (s *PostgresStore) RefreshOAuthToken(ctx context.Context, appID string, ref
 			FROM oauth_authorizations a JOIN users u ON u.id = a.user_id
 			WHERE t.authorization_id = a.id AND a.app_id = $1 AND t.refresh_token_hash = $2
 			  AND t.refresh_expires_at > $3 AND t.revoked_at IS NULL AND a.revoked_at IS NULL AND u.status = 'active'
+			  AND u.machine_organization_id IS NULL
 			RETURNING t.id, a.user_id, array_to_string(a.scopes, ',') AS scopes`,
 			appID, refreshHash, now, token.accessHash, token.refreshHash, token.expiresAt, token.refreshUntil).
 			Scan(&id, &userID, &scopes)
@@ -227,7 +231,8 @@ func (s *PostgresStore) ResolveOAuthToken(ctx context.Context, hash []byte, now 
 		JOIN users u ON u.id = a.user_id
 		JOIN users owner ON owner.id = p.owner_id
 		WHERE t.access_token_hash = $1 AND t.revoked_at IS NULL
-		  AND a.revoked_at IS NULL AND u.status = 'active' AND owner.status = 'active'`, hash).
+		  AND a.revoked_at IS NULL AND u.status = 'active' AND owner.status = 'active'
+		  AND u.machine_organization_id IS NULL`, hash).
 		Scan(&user.ID, &user.Username, &user.Email, &user.Status, &user.IsAdmin, &user.CreatedAt, &scopes, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, ErrInvalidToken

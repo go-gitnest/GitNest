@@ -155,6 +155,9 @@ func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (PullRequ
 	if err := recordEvent(ctx, tx, input.Event); err != nil {
 		return PullRequest{}, err
 	}
+	if err := enqueuePullRequestWebhook(ctx, tx, created, "opened", input.AuthorID); err != nil {
+		return PullRequest{}, err
+	}
 	if err := syncLinkedIssuesTx(ctx, tx, created, input.AuthorID, input.LinkedIssues); err != nil {
 		return PullRequest{}, err
 	}
@@ -373,6 +376,13 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (PullRequest,
 			return PullRequest{}, err
 		}
 	}
+	action := "edited"
+	if updated.ResolvedHeadOID != currentHeadOID {
+		action = "synchronize"
+	}
+	if err := enqueuePullRequestWebhook(ctx, tx, updated, action, input.ActorID); err != nil {
+		return PullRequest{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return PullRequest{}, fmt.Errorf("commit pull-request edit: %w", err)
 	}
@@ -416,6 +426,13 @@ func (s *PostgresStore) SetState(ctx context.Context, input StoreSetState) (Pull
 	if err := recordEvent(ctx, tx, input.Event); err != nil {
 		return PullRequest{}, err
 	}
+	action := "closed"
+	if input.State == StateOpen {
+		action = "reopened"
+	}
+	if err := enqueuePullRequestWebhook(ctx, tx, updated, action, input.ActorID); err != nil {
+		return PullRequest{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return PullRequest{}, fmt.Errorf("commit pull-request state change: %w", err)
 	}
@@ -452,6 +469,13 @@ func (s *PostgresStore) SetDraft(ctx context.Context, input StoreSetDraft) (Pull
 	}
 	updated.DiffVersion = updated.CurrentDiffVersion
 	if err := recordEvent(ctx, tx, input.Event); err != nil {
+		return PullRequest{}, err
+	}
+	action := "ready_for_review"
+	if input.Draft {
+		action = "converted_to_draft"
+	}
+	if err := enqueuePullRequestWebhook(ctx, tx, updated, action, input.Event.ActorID); err != nil {
 		return PullRequest{}, err
 	}
 	if err := tx.Commit(); err != nil {

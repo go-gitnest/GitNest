@@ -324,6 +324,9 @@ func (s *PostgresStore) recordMerge(ctx context.Context, tx *sql.Tx, access Acce
 	}); err != nil {
 		return PullRequest{}, err
 	}
+	if err := enqueuePullRequestWebhook(ctx, tx, merged, "closed", attempt.ActorID); err != nil {
+		return PullRequest{}, err
+	}
 	return merged, nil
 }
 

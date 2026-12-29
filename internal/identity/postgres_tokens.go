@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/go-gitnest/GitNest/internal/audit"
 )
 
 // splitScopes reads the delimited scope set a query produced.
@@ -72,6 +74,17 @@ func (s *PostgresStore) CreateToken(ctx context.Context, token NewTokenRecord) (
 		return Token{}, fmt.Errorf("begin the token creation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if token.MachineOrganizationID != "" {
+		var found string
+		err := tx.QueryRowContext(ctx, `SELECT id AS machine_user_id FROM users
+			WHERE id = $1 AND status = 'active' AND machine_organization_id = $2 FOR SHARE`, token.UserID, token.MachineOrganizationID).Scan(&found)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Token{}, ErrInvalidCredentials
+		}
+		if err != nil {
+			return Token{}, err
+		}
+	}
 
 	// Owner selectors are polymorphic. A deleted owner can no longer match a
 	// resource, and creation must still reject a nonexistent owner.
@@ -123,6 +136,13 @@ func (s *PostgresStore) CreateToken(ctx context.Context, token NewTokenRecord) (
 			}
 		}
 	}
+	if token.Audit != nil {
+		event := *token.Audit
+		event.SubjectID = token.ID
+		if err := audit.Record(ctx, tx, event); err != nil {
+			return Token{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return Token{}, fmt.Errorf("commit the token creation: %w", err)
 	}
@@ -168,6 +188,7 @@ func (s *PostgresStore) FindTokenByHash(ctx context.Context, tokenHash []byte) (
 	err := s.db.QueryRowContext(ctx, `
 		SELECT u.id AS user_id, u.username AS user_username, u.email AS user_email,
 		       u.status AS user_status, u.is_admin AS user_is_admin, u.created_at AS user_created_at,
+		       COALESCE(u.machine_organization_id::text, '') AS machine_organization_id,
 		       t.id AS token_id, t.user_id AS token_user_id, t.name AS token_name,
 		       t.token_prefix AS token_prefix, t.kind AS token_kind,
 		       array_to_string(t.scopes, '`+scopeSeparator+`') AS token_scopes,
@@ -177,7 +198,7 @@ func (s *PostgresStore) FindTokenByHash(ctx context.Context, tokenHash []byte) (
 		FROM personal_access_tokens t
 		JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = $1`, tokenHash,
-	).Scan(&user.ID, &user.Username, &user.Email, &user.Status, &user.IsAdmin, &user.CreatedAt,
+	).Scan(&user.ID, &user.Username, &user.Email, &user.Status, &user.IsAdmin, &user.CreatedAt, &user.MachineOrganizationID,
 		&token.ID, &token.UserID, &token.Name, &token.Prefix, &kind, &scopes,
 		&selector, &selectorOwner, &token.CreatedAt, &expires, &lastUsed, &revoked)
 	if errors.Is(err, sql.ErrNoRows) {

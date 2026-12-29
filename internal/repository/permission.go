@@ -46,7 +46,7 @@ func Authorize(actor Principal, target AuthorizationTarget, resource string, req
 	}
 	level, reason := credentialLevel(actor, target, resource, userGrant)
 	if !level.Allows(required) {
-		if reason == ReasonAllowed || (actor.Kind != KindAppInstallation && userGrant < required) {
+		if reason == ReasonAllowed || (actor.Kind != KindAppInstallation && actor.Kind != KindDeployKey && userGrant < required) {
 			reason = ReasonUserGrant
 		}
 		return Decision{Level: level, Reason: reason}
@@ -58,6 +58,19 @@ func Authorize(actor Principal, target AuthorizationTarget, resource string, req
 }
 
 func credentialLevel(actor Principal, target AuthorizationTarget, resource string, userGrant Level) (Level, DecisionReason) {
+	if actor.Kind == KindDeployKey {
+		key := actor.deployKey
+		if key == nil || key.repositoryID != target.RepositoryID || target.RepositoryID == "" {
+			return LevelNone, ReasonSelection
+		}
+		if resource != permission.Contents {
+			return LevelNone, ReasonCredentialPermission
+		}
+		if key.readOnly {
+			return LevelRead, ReasonCredentialPermission
+		}
+		return LevelWrite, ReasonCredentialPermission
+	}
 	if actor.Kind == KindAppInstallation {
 		app := actor.installation
 		if app == nil || !installationTargetMatches(app, target) {
@@ -189,7 +202,7 @@ func (s *Service) Decide(ctx context.Context, actor Principal, repo Repository, 
 // to open an issue. The credential still needs write access to the resource.
 func (s *Service) decideResource(ctx context.Context, actor Principal, repo Repository, resource string, required, userMinimum Level) (Decision, error) {
 	var base Level
-	if actor.Kind != KindAppInstallation {
+	if actor.Kind != KindAppInstallation && actor.Kind != KindDeployKey {
 		var err error
 		base, err = s.levelForSeen(ctx, actor, repo, map[string]bool{})
 		if err != nil {

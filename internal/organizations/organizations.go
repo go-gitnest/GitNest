@@ -210,6 +210,10 @@ func (s *Service) RequireMember(ctx context.Context, actor repository.Principal,
 	return s.require(ctx, actor, organizationID, RoleMember)
 }
 
+func (s *Service) RequireOwner(ctx context.Context, actor repository.Principal, organizationID string) error {
+	return s.require(ctx, actor, organizationID, RoleOwner)
+}
+
 func (s *Service) AddMember(ctx context.Context, in MemberInput) error {
 	if err := s.require(ctx, in.Actor, in.OrganizationID, RoleOwner); err != nil {
 		return err
@@ -310,6 +314,6 @@ func (s *Service) RepositoryLevel(ctx context.Context, organizationID, userID st
 }
 
 func (s *Service) event(actor repository.Principal, request audit.RequestContext, action, scope, subject string) audit.Event {
-	actorID, kind, address, agent := audit.Actor(actor.UserID, actor.IsInstanceAdmin, request)
+	actorID, kind, address, agent := actor.AuditActor(request)
 	return audit.Event{Action: action, ActorID: actorID, ActorKind: kind, ScopeType: audit.ScopeOrganization, ScopeID: scope, SubjectType: subject, SubjectID: scope, SourceAddress: address, UserAgent: agent}
 }

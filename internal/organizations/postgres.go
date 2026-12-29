@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-gitnest/GitNest/internal/assignees"
 	"github.com/go-gitnest/GitNest/internal/audit"
+	hookevent "github.com/go-gitnest/GitNest/internal/webhooks/event"
 	"github.com/google/uuid"
 )
 
@@ -185,7 +186,7 @@ func (s *PostgresStore) AddMember(ctx context.Context, orgID, userID string, rol
 			return err
 		}
 	}
-	if err = audit.Record(ctx, tx, event); err != nil {
+	if err = recordMemberChange(ctx, tx, event, orgID, userID, "added", "", role); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -212,6 +213,9 @@ func (s *PostgresStore) memberMutation(ctx context.Context, orgID, userID string
 	if err != nil {
 		return err
 	}
+	if !remove && current == string(role) {
+		return tx.Commit()
+	}
 	if current == string(RoleOwner) && (remove || role == RoleMember) {
 		var owners int
 		if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM organization_members WHERE organization_id=$1 AND role='owner'", orgID).Scan(&owners); err != nil {
@@ -235,6 +239,10 @@ func (s *PostgresStore) memberMutation(ctx context.Context, orgID, userID string
 		}
 	}
 	if remove {
+		if _, err = tx.ExecContext(ctx, `UPDATE users SET status = 'disabled'
+			WHERE id = $1 AND machine_organization_id = $2`, userID, orgID); err != nil {
+			return err
+		}
 		// Assignments backed by this membership end with it, in this
 		// transaction, unless a direct or team grant still covers the
 		// account. A role change needs no cleanup: a member still holds
@@ -245,8 +253,29 @@ func (s *PostgresStore) memberMutation(ctx context.Context, orgID, userID string
 			return err
 		}
 	}
-	if err = audit.Record(ctx, tx, event); err != nil {
+	action := "edited"
+	if remove {
+		action = "removed"
+	}
+	if err = recordMemberChange(ctx, tx, event, orgID, userID, action, Role(current), role); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+func recordMemberChange(ctx context.Context, tx *sql.Tx, event audit.Event, orgID, userID, action string, previous, role Role) error {
+	id, err := audit.RecordWithID(ctx, tx, event)
+	if err != nil {
+		return err
+	}
+	member, err := hookevent.LoadAccount(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	payload := hookevent.MemberPayload{Member: member, Scope: "organization", Role: string(role)}
+	if previous != "" {
+		payload.Changes = map[string]hookevent.Change{"role": {From: string(previous)}}
+	}
+	return hookevent.Enqueue(ctx, tx, hookevent.Occurrence{Name: hookevent.EventMember, Action: action,
+		Key: id, OrganizationID: orgID, SenderID: event.ActorID}, payload)
 }

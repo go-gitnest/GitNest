@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
+	webhookevent "github.com/go-gitnest/GitNest/internal/webhooks/event"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -26,7 +27,8 @@ type credentialOwner struct {
 
 func activeUserOwner(ctx context.Context, db credentialQueryer, userID string) (credentialOwner, error) {
 	owner := credentialOwner{userID: userID}
-	err := db.QueryRowContext(ctx, "SELECT username FROM users WHERE id = $1 AND status = 'active' FOR SHARE", userID).Scan(&owner.login)
+	err := db.QueryRowContext(ctx, `SELECT username FROM users
+		WHERE id = $1 AND status = 'active' AND machine_organization_id IS NULL FOR SHARE`, userID).Scan(&owner.login)
 	if errors.Is(err, sql.ErrNoRows) {
 		return credentialOwner{}, ErrInteractiveRequired
 	}
@@ -163,8 +165,14 @@ func (s *PostgresStore) InstallGitHubApp(ctx context.Context, actor User, appID 
 			return err
 		}
 		item.TargetLogin, item.TargetIsOrg, item.RepositoryNames = owner.login, owner.orgID != "", names
-		return audit.Record(ctx, tx, ownerCredentialEvent(actor, owner, request, audit.ActionAppInstalled, "installation", id,
-			map[string]any{"app_id": appID, "repository_ids": repos}))
+		record := ownerCredentialEvent(actor, owner, request, audit.ActionAppInstalled, "installation", id,
+			map[string]any{"app_id": appID, "repository_ids": repos})
+		if err := audit.Record(ctx, tx, record); err != nil {
+			return err
+		}
+		return webhookevent.Enqueue(ctx, tx, webhookevent.Occurrence{Name: webhookevent.EventInstallation,
+			Action: "created", Key: id, InstallationID: id, SenderID: actor.ID, SenderAppID: appID},
+			webhookevent.InstallationPayload{Installation: webhookevent.Installation{ID: item.ID}, Repositories: installationRepositories(repos)})
 	})
 	return item, err
 }
@@ -281,9 +289,31 @@ func (s *PostgresStore) ManageInstallation(ctx context.Context, actor User, appI
 		if appID != "" {
 			event.ActorKind, event.ActorID = audit.ActorGitHubApp, ""
 		}
-		return audit.Record(ctx, tx, event)
+		if err := audit.Record(ctx, tx, event); err != nil {
+			return err
+		}
+		if change == InstallationSelectRepos {
+			return webhookevent.Enqueue(ctx, tx, webhookevent.Occurrence{Name: webhookevent.EventInstallationRepositories,
+				Action: "added", Key: item.id + ":repositories", InstallationID: item.id, SenderID: actor.ID, SenderAppID: item.appID},
+				webhookevent.InstallationRepositoriesPayload{Installation: webhookevent.Installation{ID: item.ID}})
+		}
+		hookAction := map[InstallationChange]string{InstallationSuspend: "suspend", InstallationUnsuspend: "unsuspend", InstallationUninstall: "deleted"}[change]
+		if hookAction == "" {
+			return nil
+		}
+		return webhookevent.Enqueue(ctx, tx, webhookevent.Occurrence{Name: webhookevent.EventInstallation,
+			Action: hookAction, Key: item.id + ":" + string(change), InstallationID: item.id, SenderID: actor.ID, SenderAppID: item.appID},
+			webhookevent.InstallationPayload{Installation: webhookevent.Installation{ID: item.ID}})
 	})
 	return result, err
+}
+
+func installationRepositories(ids []string) []webhookevent.InstalledRepository {
+	items := make([]webhookevent.InstalledRepository, 0, len(ids))
+	for _, id := range ids {
+		items = append(items, webhookevent.InstalledRepository{ID: id})
+	}
+	return items
 }
 
 func repositoriesForInstallation(ctx context.Context, tx *sql.Tx, owner credentialOwner, names []string) ([]string, []string, error) {

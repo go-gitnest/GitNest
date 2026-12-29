@@ -60,6 +60,17 @@ func (s *SSHKeyService) Register(ctx context.Context, actor User, title, publicK
 	if actor.ID == "" {
 		return SSHKey{}, ErrInvalidCredentials
 	}
+	key, err := PrepareSSHKey(title, publicKey)
+	if err != nil {
+		return SSHKey{}, err
+	}
+	key.UserID = actor.ID
+	return s.store.CreateSSHKey(ctx, key, sshKeyEvent(actor, key.ID, audit.ActionSSHKeyAdded, request))
+}
+
+// PrepareSSHKey validates and canonicalizes a public key for either account
+// or repository registration.
+func PrepareSSHKey(title, publicKey string) (SSHKey, error) {
 	title = strings.TrimSpace(title)
 	if title == "" || !utf8.ValidString(title) || utf8.RuneCountInString(title) > maxSSHKeyTitle || strings.ContainsFunc(title, unicode.IsControl) {
 		return SSHKey{}, ErrInvalidSSHKeyTitle
@@ -68,11 +79,10 @@ func (s *SSHKeyService) Register(ctx context.Context, actor User, title, publicK
 	if err != nil {
 		return SSHKey{}, err
 	}
-	key := SSHKey{
-		ID: uuid.NewString(), UserID: actor.ID, Title: title, Type: parsed.Type(),
+	return SSHKey{
+		ID: newID(), Title: title, Type: parsed.Type(),
 		Fingerprint: ssh.FingerprintSHA256(parsed), PublicKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(parsed))),
-	}
-	return s.store.CreateSSHKey(ctx, key, sshKeyEvent(actor, key.ID, audit.ActionSSHKeyAdded, request))
+	}, nil
 }
 
 func parseSSHKey(value string) (ssh.PublicKey, error) {
