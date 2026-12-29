@@ -3,6 +3,8 @@ package pullrequest_test
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -175,5 +177,109 @@ func TestPostgresReviewSubmission(t *testing.T) {
 	}
 	if _, hasBody := entry.Detail["body"]; hasBody {
 		t.Fatal("review body was recorded in the audit ledger")
+	}
+}
+
+func TestPostgresDismissStaleApprovalsOnHeadChange(t *testing.T) {
+	w := newReviewThreadWorld(t)
+	comparison := &diffVersionComparison{snapshot: w.comparison}
+	service := pullrequest.NewLifecycleService(w.repos, w.store, comparison)
+	read := pullrequest.GetInput{Actor: w.reader, RepositoryID: w.pr.RepositoryID, Number: w.pr.Number}
+	refresh := pullrequest.RefreshComparisonInput{Actor: w.owner, RepositoryID: w.pr.RepositoryID, Number: w.pr.Number}
+	if _, err := service.SetReviewRequirement(w.ctx, pullrequest.SetReviewRequirementInput{
+		Actor: w.owner, RepositoryID: w.pr.RepositoryID, MinimumApprovals: 1,
+		DismissStaleApprovals: true, RequiredReviewerIDs: []string{w.reviewer.UserID},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	submit := func(reviewer repository.Principal, state pullrequest.ReviewState, body string) pullrequest.Review {
+		t.Helper()
+		review, err := service.SubmitReview(w.ctx, pullrequest.SubmitReviewInput{
+			Actor: reviewer, RepositoryID: w.pr.RepositoryID, Number: w.pr.Number, State: state, Body: body,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return review
+	}
+	approval := submit(w.reviewer, pullrequest.ReviewStateApproved, "Looks good.")
+	comment := submit(w.reviewer, pullrequest.ReviewStateComment, "A follow-up note.")
+
+	comparison.snapshot.BaseOID = strings.Repeat("c", 40)
+	baseUpdated, err := service.SynchronizeComparison(w.ctx, refresh)
+	if err != nil || baseUpdated.ResolvedBaseOID != comparison.snapshot.BaseOID ||
+		baseUpdated.ResolvedHeadOID != approval.HeadOID || baseUpdated.DiffVersionID == w.pr.DiffVersionID {
+		t.Fatalf("base-only update = %+v, %v", baseUpdated, err)
+	}
+	summary, err := service.ListReviews(w.ctx, read)
+	if err != nil || !slices.Equal(summary.Reviews, []pullrequest.Review{comment, approval}) || len(summary.ReRequestReviewerIDs) != 0 {
+		t.Fatalf("base-only update changed review history or requests: %+v, %v", summary, err)
+	}
+	if got, err := service.EvaluateReviewRequirement(w.ctx, read); err != nil || !got.Satisfied || got.ApprovalCount != 1 {
+		t.Fatalf("evaluation after base-only update = %+v, %v", got, err)
+	}
+
+	changes := submit(w.reader, pullrequest.ReviewStateChangesRequested, "Please add a test.")
+	newHead := strings.Repeat("d", 40)
+	comparison.snapshot.HeadOID = newHead
+	denied := refresh
+	denied.Actor = w.reader
+	if _, err := service.SynchronizeComparison(w.ctx, denied); !errors.Is(err, pullrequest.ErrForbidden) {
+		t.Fatalf("synchronize as a reader = %v, want forbidden", err)
+	}
+	denied.Actor = repository.Anonymous()
+	if _, err := service.SynchronizeComparison(w.ctx, denied); !errors.Is(err, pullrequest.ErrNotFound) {
+		t.Fatalf("synchronize private repository without access = %v, want not found", err)
+	}
+	headUpdated, err := service.SynchronizeComparison(w.ctx, refresh)
+	if err != nil || headUpdated.ResolvedHeadOID != newHead || headUpdated.Version != baseUpdated.Version+1 {
+		t.Fatalf("head update = %+v, %v", headUpdated, err)
+	}
+	summary, err = service.ListReviews(w.ctx, read)
+	gotApproval := summary.CurrentByReviewer[w.reviewer.UserID]
+	dismissal := gotApproval.Dismissal
+	if err != nil || dismissal == nil || dismissal.At.IsZero() || dismissal.Reason != pullrequest.ReviewDismissalHeadChanged ||
+		dismissal.ActorKind != audit.ActorUser || dismissal.ActorID != w.owner.UserID ||
+		dismissal.OldHeadOID != approval.HeadOID || dismissal.NewHeadOID != newHead ||
+		gotApproval.ID != approval.ID || gotApproval.State != approval.State || gotApproval.Body != approval.Body {
+		t.Fatalf("dismissed approval = %+v, dismissal = %+v, err = %v", gotApproval, dismissal, err)
+	}
+	if !slices.Contains(summary.Reviews, comment) || summary.CurrentByReviewer[w.reader.UserID] != changes ||
+		summary.AggregateState != pullrequest.ReviewAggregateChangesRequested ||
+		!slices.Equal(summary.ReRequestReviewerIDs, []string{w.reviewer.UserID}) {
+		t.Fatalf("review history after head update = %+v", summary)
+	}
+	evaluation, err := service.EvaluateReviewRequirement(w.ctx, read)
+	explained := evaluation.DismissedApprovalsBy[w.reviewer.UserID]
+	if err != nil || evaluation.Satisfied || evaluation.ApprovalCount != 0 || evaluation.MissingApprovals != 1 ||
+		len(evaluation.MissingReviewers) != 1 || evaluation.MissingReviewers[0].UserID != w.reviewer.UserID ||
+		!slices.Equal(evaluation.ChangesRequestedBy, []string{w.reader.UserID}) || explained != *dismissal {
+		t.Fatalf("evaluation after head update = %+v, %v", evaluation, err)
+	}
+	if message := explained.Explanation(); !strings.Contains(message, "head changed") ||
+		!strings.Contains(message, approval.HeadOID) || !strings.Contains(message, newHead) {
+		t.Fatalf("dismissal explanation = %q", message)
+	}
+
+	repeated, err := service.SynchronizeComparison(w.ctx, refresh)
+	if err != nil || repeated.Version != headUpdated.Version || repeated.DiffVersionID != headUpdated.DiffVersionID {
+		t.Fatalf("repeated head update = %+v, %v", repeated, err)
+	}
+	summary, err = service.ListReviews(w.ctx, read)
+	if after := summary.CurrentByReviewer[w.reviewer.UserID].Dismissal; err != nil || after == nil || *after != *dismissal {
+		t.Fatalf("dismissal after repeated head update = %+v, %v", after, err)
+	}
+	events, err := service.Timeline(w.ctx, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dismissals := 0
+	for _, event := range events {
+		if event.Action == "pull_request.review_dismissed" {
+			dismissals++
+		}
+	}
+	if dismissals != 1 {
+		t.Fatalf("dismissal audit events = %d, want 1", dismissals)
 	}
 }

@@ -117,10 +117,11 @@ func TestPostgresReviewRequirement(t *testing.T) {
 
 	input.MinimumApprovals = 2
 	input.AuthorCounts = true
+	input.DismissStaleApprovals = false
 	input.RequiredReviewerIDs = []string{reader.UserID}
 	written, err = service.SetReviewRequirement(ctx, input)
 	missing := []pullrequest.RequiredReviewer{{UserID: reader.UserID, Username: "reader"}}
-	if err != nil || !written.AuthorCounts || !slices.Equal(written.RequiredReviewers, missing) {
+	if err != nil || !written.AuthorCounts || written.DismissStaleApprovals || !slices.Equal(written.RequiredReviewers, missing) {
 		t.Fatalf("replace review requirement = %+v, %v", written, err)
 	}
 	if got, err := service.EvaluateReviewRequirement(ctx, read); err != nil || got.Satisfied ||

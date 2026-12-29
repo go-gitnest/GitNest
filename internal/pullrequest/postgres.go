@@ -221,14 +221,15 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (PullRequest,
 	defer func() { _ = tx.Rollback() }()
 	var (
 		id, currentDiffVersionID, currentBaseRef, currentHeadRepositoryID, currentHeadRef string
+		currentHeadOID                                                                    string
 		currentVersion                                                                    int
 	)
 	if err := tx.QueryRowContext(ctx, `
 		SELECT id, version, COALESCE(current_diff_version_id::text, ''), base_ref,
-			head_repository_id, head_ref
+			head_repository_id, head_ref, resolved_head_oid
 		FROM pull_requests WHERE repository_id = $1 AND number = $2 FOR UPDATE`,
 		input.RepositoryID, input.Number).Scan(&id, &currentVersion, &currentDiffVersionID,
-		&currentBaseRef, &currentHeadRepositoryID, &currentHeadRef); err != nil {
+		&currentBaseRef, &currentHeadRepositoryID, &currentHeadRef, &currentHeadOID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return PullRequest{}, ErrNotFound
 		}
@@ -269,6 +270,12 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (PullRequest,
 			WHERE id = $1 AND version = $10`, id, input.Title, input.Body, baseRef,
 			headRepositoryID, headRef, c.BaseOID, c.HeadOID, mergeBaseOID, input.ExpectedVersion); err != nil {
 			return PullRequest{}, fmt.Errorf("edit pull request comparison: %w", err)
+		}
+		// A base-only update leaves approvals for the unchanged head intact.
+		if c.HeadOID != currentHeadOID {
+			if err := dismissStaleApprovals(ctx, tx, input.RepositoryID, id, currentHeadOID, c.HeadOID, input.ActorID, input.ActorKind); err != nil {
+				return PullRequest{}, err
+			}
 		}
 
 		var previous DiffVersion

@@ -253,7 +253,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [x] Minimum approving reviewer count per repository — P3
 - [x] Requirement that the author's own approval does not count — P3
 - [ ] Required review from CODEOWNERS — P8
-- [ ] Dismissal of stale approvals on push with a recorded reason — P3
+- [x] Dismissal of stale approvals on push with a recorded reason — P3
 - [ ] Re-request review from dismissed reviewers — P3
 - [ ] Required conversation resolution before merge — P8
 - [ ] Self-approval rejected by policy while self-comment is allowed — P3

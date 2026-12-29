@@ -3,6 +3,8 @@ package pullrequest
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,6 +20,24 @@ const (
 	ReviewStateApproved         ReviewState = "approved"
 	ReviewStateChangesRequested ReviewState = "changes_requested"
 )
+
+const ReviewDismissalHeadChanged = "head_changed"
+
+// ReviewDismissal records when the policy invalidated an approval after a push.
+type ReviewDismissal struct {
+	Reason     string
+	ActorKind  audit.ActorKind
+	At         time.Time
+	OldHeadOID string
+	NewHeadOID string
+	// ActorID is the account that initiated the comparison update, when known.
+	// The actor kind is retained if that account is later deleted.
+	ActorID string
+}
+
+func (d ReviewDismissal) Explanation() string {
+	return fmt.Sprintf("Approval dismissed because the head changed from %s to %s", d.OldHeadOID, d.NewHeadOID)
+}
 
 type ReviewAggregateState string
 
@@ -37,6 +57,7 @@ var (
 )
 
 // Review records a submission against the pull request's head at that time.
+// State is the submitted decision. Dismissal records when it was invalidated.
 type Review struct {
 	ID            string
 	PullRequestID string
@@ -46,6 +67,7 @@ type Review struct {
 	HeadOID       string
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	Dismissal     *ReviewDismissal
 }
 
 // ReviewSummary projects history and the latest decision from each reviewer.
@@ -53,6 +75,8 @@ type ReviewSummary struct {
 	Reviews           []Review
 	CurrentByReviewer map[string]Review
 	AggregateState    ReviewAggregateState
+	// ReRequestReviewerIDs carries re-request intent for reviewers whose latest decision was dismissed.
+	ReRequestReviewerIDs []string
 }
 
 type SubmitReviewInput struct {
@@ -139,8 +163,8 @@ func (s *LifecycleService) ListReviews(ctx context.Context, input GetInput) (Rev
 	return summarizeReviews(reviews), nil
 }
 
-// The history is newest first. Head freshness and review requirements are
-// evaluated separately from each reviewer's latest decision.
+// The history is newest first. A dismissed decision still supersedes an
+// earlier decision by the same reviewer, but contributes no approval.
 func summarizeReviews(reviews []Review) ReviewSummary {
 	summary := ReviewSummary{
 		Reviews: reviews, CurrentByReviewer: make(map[string]Review), AggregateState: ReviewAggregateRequired,
@@ -153,6 +177,10 @@ func summarizeReviews(reviews []Review) ReviewSummary {
 			continue
 		}
 		summary.CurrentByReviewer[review.ReviewerID] = review
+		if review.Dismissal != nil {
+			summary.ReRequestReviewerIDs = append(summary.ReRequestReviewerIDs, review.ReviewerID)
+			continue
+		}
 		switch review.State {
 		case ReviewStateChangesRequested:
 			summary.AggregateState = ReviewAggregateChangesRequested
@@ -162,5 +190,6 @@ func summarizeReviews(reviews []Review) ReviewSummary {
 			}
 		}
 	}
+	slices.Sort(summary.ReRequestReviewerIDs)
 	return summary
 }
