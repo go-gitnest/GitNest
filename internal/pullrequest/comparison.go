@@ -291,8 +291,18 @@ func comparisonAlternates(basePath, headPath string) []string {
 }
 
 func (s *Service) resolveBranch(ctx context.Context, repositoryPath, branch string) (string, error) {
+	oid, err := readBranchOID(ctx, s.runner, repositoryPath, branch)
+	if err != nil {
+		return "", branchError(ErrRefNotFound)
+	}
+	return oid, nil
+}
+
+// readBranchOID distinguishes a missing branch from an operational Git error.
+// Reconciliation must keep its pending record if Git cannot read the target.
+func readBranchOID(ctx context.Context, runner Runner, repositoryPath, branch string) (string, error) {
 	var output bytes.Buffer
-	result, err := s.runner.Run(ctx, platformgit.Request{
+	result, err := runner.Run(ctx, platformgit.Request{
 		Service:        platformgit.ServiceRevParse,
 		RepositoryPath: repositoryPath,
 		Options:        []string{"--verify", "--quiet"},
@@ -300,16 +310,19 @@ func (s *Service) resolveBranch(ctx context.Context, repositoryPath, branch stri
 		Stdout:         &output,
 		Limits:         platformgit.Limits{Timeout: 10 * time.Second, MaxCapturedBytes: 256},
 	})
-	if err != nil || result.ExitCode != 0 {
-		return "", branchError(ErrRefNotFound)
+	if result.ExitCode == 1 && !result.TimedOut && !result.Cancelled {
+		return "", ErrRefNotFound
+	}
+	if err != nil {
+		return "", err
 	}
 	oid := strings.TrimSpace(output.String())
-	if oid == "" || !validObjectID(oid) {
-		return "", branchError(ErrRefNotFound)
+	if result.ExitCode != 0 || !validObjectID(oid) {
+		return "", ErrRefNotFound
 	}
 	// A branch pointing at a tree or blob is not a usable pull-request head.
 	output.Reset()
-	result, err = s.runner.Run(ctx, platformgit.Request{
+	result, err = runner.Run(ctx, platformgit.Request{
 		Service:        platformgit.ServiceCatFile,
 		RepositoryPath: repositoryPath,
 		Options:        []string{"-t"},
@@ -317,8 +330,11 @@ func (s *Service) resolveBranch(ctx context.Context, repositoryPath, branch stri
 		Stdout:         &output,
 		Limits:         platformgit.Limits{Timeout: 10 * time.Second, MaxCapturedBytes: 64},
 	})
-	if err != nil || result.ExitCode != 0 || strings.TrimSpace(output.String()) != "commit" {
-		return "", branchError(ErrRefNotFound)
+	if err != nil {
+		return "", err
+	}
+	if result.ExitCode != 0 || strings.TrimSpace(output.String()) != "commit" {
+		return "", ErrRefNotFound
 	}
 	return oid, nil
 }

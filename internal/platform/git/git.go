@@ -245,6 +245,14 @@ func (r *Runner) Run(ctx context.Context, request Request) (Result, error) {
 	if !ServiceAllowed(request.Service) {
 		return Result{ExitCode: -1}, fmt.Errorf("%w: %q", ErrUnknownService, request.Service)
 	}
+	return r.run(ctx, request, ReadOnly(request.Service))
+}
+
+func (r *Runner) run(ctx context.Context, request Request, useRepositoryDir bool) (Result, error) {
+	return r.runCommand(ctx, request, useRepositoryDir, false)
+}
+
+func (r *Runner) runCommand(ctx context.Context, request Request, useRepositoryDir, slotHeld bool) (Result, error) {
 	if err := r.checkRepositoryPath(request.RepositoryPath); err != nil {
 		return Result{ExitCode: -1}, err
 	}
@@ -275,13 +283,11 @@ func (r *Runner) Run(ctx context.Context, request Request) (Result, error) {
 
 	limits := request.Limits.withDefaults()
 
-	// Admission control: refuse rather than queue, so a burst cannot grow an
-	// unbounded backlog of Git processes.
-	select {
-	case r.slots <- struct{}{}:
+	if !slotHeld {
+		if err := r.acquireSlot(); err != nil {
+			return Result{ExitCode: -1}, err
+		}
 		defer func() { <-r.slots }()
-	default:
-		return Result{ExitCode: -1}, ErrBusy
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, limits.Timeout)
@@ -299,7 +305,7 @@ func (r *Runner) Run(ctx context.Context, request Request) (Result, error) {
 	// argument of its own, so it receives the path as its trailing argument. An
 	// inspection verb does not, so it is given the repository through `-C`,
 	// which must precede the subcommand.
-	if ReadOnly(request.Service) {
+	if useRepositoryDir {
 		args = append(args, "-C", request.RepositoryPath, string(request.Service))
 		args = append(args, request.Options...)
 		args = append(args, request.ServiceArgs...)
@@ -376,6 +382,17 @@ func (r *Runner) Run(ctx context.Context, request Request) (Result, error) {
 		return result, fmt.Errorf("the Git operation failed: %w", runErr)
 	}
 	return result, nil
+}
+
+// Admission control refuses rather than queues requests, so a burst cannot
+// grow an unbounded backlog of Git processes.
+func (r *Runner) acquireSlot() error {
+	select {
+	case r.slots <- struct{}{}:
+		return nil
+	default:
+		return ErrBusy
+	}
 }
 
 // stderrCaptureLimit bounds the diagnostic prefix kept from a failed operation.

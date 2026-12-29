@@ -17,6 +17,7 @@ type State string
 const (
 	StateOpen   State = "open"
 	StateClosed State = "closed"
+	StateMerged State = "merged"
 )
 
 var (
@@ -32,7 +33,7 @@ var (
 	ErrClosedNotMergeable = errors.New("a closed pull request cannot be merged")
 	ErrNoChange           = errors.New("the pull-request edit changes nothing")
 	ErrConflict           = errors.New("the pull request changed since you read it")
-	ErrInvalidState       = errors.New("the pull-request state filter must be open, closed, or all")
+	ErrInvalidState       = errors.New("the pull-request state filter must be open, closed, merged, or all")
 )
 
 const (
@@ -59,16 +60,20 @@ type PullRequest struct {
 	MergeBaseOID     string
 	// BaseOID, HeadOID, and MergeBase are compatibility aliases for callers
 	// that use the comparison service's field names.
-	BaseOID   string
-	HeadOID   string
-	MergeBase string
-	State     State
-	Draft     bool
-	ClosedAt  *time.Time
-	ClosedBy  string
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	Version   int
+	BaseOID        string
+	HeadOID        string
+	MergeBase      string
+	State          State
+	Draft          bool
+	ClosedAt       *time.Time
+	ClosedBy       string
+	MergeCommitOID string
+	MergedAt       *time.Time
+	MergedBy       string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	Version        int
+	mergePending   bool
 	// DiffVersionID points at the immutable comparison currently recorded for
 	// this pull request. CurrentDiffVersion is loaded by the PostgreSQL store
 	// and is empty for older in-memory callers that do not persist versions.
@@ -79,17 +84,22 @@ type PullRequest struct {
 
 func (p PullRequest) IsOpen() bool { return p.State == StateOpen }
 
-// CanMerge is the lifecycle portion of mergeability. Ref freshness, reviews,
-// checks, and conflicts are evaluated by later phase-3 services.
-func (p PullRequest) CanMerge() bool { return p.State == StateOpen && !p.Draft }
+// CanMerge is the lifecycle portion of mergeability.
+func (p PullRequest) CanMerge() bool { return p.Mergeable() == nil }
 
 // Mergeable returns a named error for callers that need to explain the block.
 func (p PullRequest) Mergeable() error {
-	if p.Draft {
-		return ErrDraftNotMergeable
+	if p.State == StateMerged {
+		return ErrAlreadyMerged
 	}
 	if p.State != StateOpen {
 		return ErrClosedNotMergeable
+	}
+	if p.Draft {
+		return ErrDraftNotMergeable
+	}
+	if p.mergePending {
+		return ErrMergePending
 	}
 	return nil
 }
@@ -405,6 +415,9 @@ func (s *LifecycleService) RefreshComparison(ctx context.Context, input RefreshC
 	if err != nil {
 		return PullRequest{}, err
 	}
+	if existing.State == StateMerged {
+		return PullRequest{}, ErrAlreadyMerged
+	}
 	if s.comparison == nil {
 		return PullRequest{}, errors.New("pull-request comparison service is not configured")
 	}
@@ -478,6 +491,8 @@ func (s *LifecycleService) List(ctx context.Context, input ListInput) (Page, err
 		input.State = StateOpen
 	case string(StateClosed):
 		input.State = StateClosed
+	case string(StateMerged):
+		input.State = StateMerged
 	default:
 		return Page{}, ErrInvalidState
 	}
@@ -532,6 +547,9 @@ func (s *LifecycleService) Edit(ctx context.Context, input EditInput) (PullReque
 			return PullRequest{}, err
 		}
 		if baseRef != existing.BaseRef {
+			if existing.State == StateMerged {
+				return PullRequest{}, ErrAlreadyMerged
+			}
 			if s.comparison == nil {
 				return PullRequest{}, errors.New("pull-request comparison service is not configured")
 			}
@@ -590,6 +608,9 @@ func (s *LifecycleService) setDraft(ctx context.Context, input SetDraftInput, dr
 	if err != nil {
 		return PullRequest{}, err
 	}
+	if pr.State == StateMerged {
+		return PullRequest{}, ErrAlreadyMerged
+	}
 	if pr.Draft == draft {
 		if draft {
 			return PullRequest{}, ErrAlreadyDraft
@@ -641,7 +662,7 @@ func (s *LifecycleService) transition(ctx context.Context, actor repository.Prin
 	})
 }
 
-// CheckMergeable exposes the draft guard to the future merge service.
+// CheckMergeable reports the lifecycle portion of mergeability.
 func (s *LifecycleService) CheckMergeable(ctx context.Context, input GetInput) error {
 	pr, err := s.Get(ctx, input)
 	if err != nil {
@@ -675,16 +696,23 @@ func (s *LifecycleService) authorizeChange(ctx context.Context, actor repository
 		return PullRequest{}, level, err
 	}
 	if level.Allows(repository.LevelWrite) || (actor.UserID != "" && actor.UserID == pr.AuthorID) {
+		if pr.mergePending {
+			return PullRequest{}, level, ErrMergePending
+		}
 		return pr, level, nil
 	}
 	return PullRequest{}, level, ErrForbidden
 }
 
 func (s *LifecycleService) require(ctx context.Context, actor repository.Principal, repoID string, level repository.Level) (repository.Repository, repository.Level, error) {
-	if s.access == nil {
+	return requireRepository(ctx, s.access, actor, repoID, level)
+}
+
+func requireRepository(ctx context.Context, access AccessService, actor repository.Principal, repoID string, level repository.Level) (repository.Repository, repository.Level, error) {
+	if access == nil {
 		return repository.Repository{}, repository.LevelNone, ErrNotFound
 	}
-	found, resolved, err := s.access.Require(ctx, actor, repoID, level)
+	found, resolved, err := access.Require(ctx, actor, repoID, level)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return repository.Repository{}, repository.LevelNone, ErrNotFound

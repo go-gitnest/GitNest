@@ -23,20 +23,24 @@ const pullRequestReadColumns = `pull_requests.id, pull_requests.repository_id,
 	pull_requests.resolved_head_oid, pull_requests.merge_base_oid,
 	pull_requests.state, pull_requests.draft, pull_requests.closed_at,
 	pull_requests.closed_by, pull_requests.created_at, pull_requests.updated_at,
-	pull_requests.version, COALESCE(pull_requests.current_diff_version_id::text, '')`
+	pull_requests.version, COALESCE(pull_requests.current_diff_version_id::text, ''),
+	pull_requests.merge_commit_oid, pull_requests.merged_at, pull_requests.merged_by,
+	pull_requests.pending_merge IS NOT NULL`
 
 func readPullRequest(row interface{ Scan(...any) error }) (PullRequest, error) {
 	var (
 		pr                 PullRequest
 		state              string
 		authorID, closedBy sql.NullString
-		closedAt           sql.NullTime
+		mergeOID, mergedBy sql.NullString
+		closedAt, mergedAt sql.NullTime
 	)
 	if err := row.Scan(
 		&pr.ID, &pr.RepositoryID, &pr.Number, &authorID, &pr.Title, &pr.Body,
 		&pr.BaseRef, &pr.HeadRepositoryID, &pr.HeadRef, &pr.ResolvedBaseOID,
 		&pr.ResolvedHeadOID, &pr.MergeBaseOID, &state, &pr.Draft, &closedAt,
 		&closedBy, &pr.CreatedAt, &pr.UpdatedAt, &pr.Version, &pr.DiffVersionID,
+		&mergeOID, &mergedAt, &mergedBy, &pr.mergePending,
 	); err != nil {
 		return PullRequest{}, err
 	}
@@ -46,6 +50,12 @@ func readPullRequest(row interface{ Scan(...any) error }) (PullRequest, error) {
 	if closedAt.Valid {
 		at := closedAt.Time
 		pr.ClosedAt = &at
+	}
+	pr.MergeCommitOID = mergeOID.String
+	pr.MergedBy = mergedBy.String
+	if mergedAt.Valid {
+		at := mergedAt.Time
+		pr.MergedAt = &at
 	}
 	pr.State = State(state)
 	pr.BaseOID = pr.ResolvedBaseOID
@@ -223,13 +233,15 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (PullRequest,
 		id, currentDiffVersionID, currentBaseRef, currentHeadRepositoryID, currentHeadRef string
 		currentHeadOID                                                                    string
 		currentVersion                                                                    int
+		state                                                                             State
+		mergePending                                                                      bool
 	)
 	if err := tx.QueryRowContext(ctx, `
 		SELECT id, version, COALESCE(current_diff_version_id::text, ''), base_ref,
-			head_repository_id, head_ref, resolved_head_oid
+			head_repository_id, head_ref, resolved_head_oid, state, pending_merge IS NOT NULL
 		FROM pull_requests WHERE repository_id = $1 AND number = $2 FOR UPDATE`,
 		input.RepositoryID, input.Number).Scan(&id, &currentVersion, &currentDiffVersionID,
-		&currentBaseRef, &currentHeadRepositoryID, &currentHeadRef, &currentHeadOID); err != nil {
+		&currentBaseRef, &currentHeadRepositoryID, &currentHeadRef, &currentHeadOID, &state, &mergePending); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return PullRequest{}, ErrNotFound
 		}
@@ -237,6 +249,12 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (PullRequest,
 	}
 	if currentVersion != input.ExpectedVersion {
 		return PullRequest{}, ErrConflict
+	}
+	if mergePending {
+		return PullRequest{}, ErrMergePending
+	}
+	if input.Comparison != nil && state == StateMerged {
+		return PullRequest{}, ErrAlreadyMerged
 	}
 
 	if input.Comparison == nil {
@@ -337,7 +355,7 @@ func (s *PostgresStore) SetState(ctx context.Context, input StoreSetState) (Pull
 		UPDATE pull_requests
 		SET state = $3, closed_at = CASE WHEN $3 = 'closed' THEN NOW() ELSE NULL END,
 		    closed_by = $4, version = version + 1, updated_at = NOW()
-		WHERE repository_id = $1 AND number = $2 AND state = $5
+		WHERE repository_id = $1 AND number = $2 AND state = $5 AND pending_merge IS NULL
 		RETURNING id`, input.RepositoryID, input.Number, string(input.State), closedBy, string(input.Expect)).Scan(&id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return PullRequest{}, ErrAlreadyInState
@@ -374,7 +392,8 @@ func (s *PostgresStore) SetDraft(ctx context.Context, input StoreSetDraft) (Pull
 	var id string
 	if err := tx.QueryRowContext(ctx, `
 		UPDATE pull_requests SET draft = $3, version = version + 1, updated_at = NOW()
-		WHERE repository_id = $1 AND number = $2 AND draft = $4 RETURNING id`,
+		WHERE repository_id = $1 AND number = $2 AND draft = $4
+		  AND state <> 'merged' AND pending_merge IS NULL RETURNING id`,
 		input.RepositoryID, input.Number, input.Draft, input.Expect).Scan(&id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return PullRequest{}, ErrAlreadyInState
