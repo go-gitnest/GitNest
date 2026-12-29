@@ -165,7 +165,7 @@ func repositoryRoutes(mux *http.ServeMux, accounts AccountService, owners Reposi
 		// filtered afterwards, so the visibility predicate and the page apply to
 		// the same rows.
 		found, err := repositories.List(r.Context(), repository.ListQuery{
-			Viewer:  repository.User(user.ID, user.IsAdmin),
+			Viewer:  principalFor(user),
 			OwnerID: user.ID,
 			Limit:   page.perPage,
 			Offset:  page.offset(),
@@ -213,7 +213,7 @@ func repositoryRoutes(mux *http.ServeMux, accounts AccountService, owners Reposi
 		if !decodeJSON(w, r, &body) {
 			return
 		}
-		templateID, err := resolveTemplateID(r, owners, repositories, repository.User(user.ID, user.IsAdmin), body.TemplateOwner, body.TemplateRepo, body.Template)
+		templateID, err := resolveTemplateID(r, owners, repositories, principalFor(user), body.TemplateOwner, body.TemplateRepo, body.Template)
 		if err != nil {
 			writeDomainError(w, err)
 			return
@@ -224,7 +224,7 @@ func repositoryRoutes(mux *http.ServeMux, accounts AccountService, owners Reposi
 			// explicit request struct with an allowlist of settable fields is
 			// what stops a client creating a repository in someone else's
 			// namespace (docs/security/threat-model.md T-E4).
-			Actor:                repository.User(user.ID, user.IsAdmin),
+			Actor:                principalFor(user),
 			OwnerID:              user.ID,
 			Name:                 body.Name,
 			Description:          body.Description,
@@ -283,7 +283,7 @@ func repositoryRoutes(mux *http.ServeMux, accounts AccountService, owners Reposi
 			}
 		}
 		created, err := repositories.Create(r.Context(), repository.CreateInput{
-			Actor: repository.User(user.ID, user.IsAdmin), OwnerID: targetOwnerID,
+			Actor: principalFor(user), OwnerID: targetOwnerID,
 			OrganizationID: targetOrganizationID, Name: body.Name, Description: body.Description,
 			Visibility: repository.Visibility(visibility), TemplateRepositoryID: templateRepo.ID,
 		})
@@ -461,6 +461,17 @@ func resolveRepository(
 	w http.ResponseWriter, r *http.Request, accounts AccountService,
 	owners RepositoryOwnerLookup, repositories RepositoryService, required repository.Level,
 ) (repository.Repository, identity.User, repository.Level, bool) {
+	principal, ok := resourcePrincipal(w, r, accounts)
+	if !ok {
+		return repository.Repository{}, identity.User{}, repository.LevelNone, false
+	}
+	return resolveRepositoryFor(w, r, owners, repositories, principal, required, "")
+}
+
+func resolveRepositoryFor(
+	w http.ResponseWriter, r *http.Request, owners RepositoryOwnerLookup, repositories RepositoryService,
+	principal repository.Principal, required repository.Level, resource string,
+) (repository.Repository, identity.User, repository.Level, bool) {
 	ownerName := r.PathValue("owner")
 	name := r.PathValue("repo")
 
@@ -481,15 +492,14 @@ func resolveRepository(
 		return repository.Repository{}, identity.User{}, repository.LevelNone, false
 	}
 
-	user := viewer(r, accounts)
-	principal := repository.Principal{}
-	if user.ID != "" {
-		principal = repository.User(user.ID, user.IsAdmin)
-	}
-
 	var row repository.Repository
 	var level repository.Level
-	if owner.IsOrganization {
+	named, hasNamed := repositories.(interface {
+		ResolveResource(context.Context, repository.Principal, string, string, bool, string) (repository.Repository, repository.Level, error)
+	})
+	if resource != "" && hasNamed {
+		row, level, err = named.ResolveResource(r.Context(), principal, owner.ID, name, owner.IsOrganization, resource)
+	} else if owner.IsOrganization {
 		orgResolver, ok := repositories.(interface {
 			ResolveOrganization(context.Context, repository.Principal, string, string) (repository.Repository, repository.Level, error)
 		})
@@ -650,7 +660,7 @@ func writeRepositoryValidation(w http.ResponseWriter, err error) {
 func levelFor(ctx context.Context, repositories RepositoryService, user identity.User, row repository.Repository) (repository.Level, error) {
 	principal := repository.Principal{}
 	if user.ID != "" {
-		principal = repository.User(user.ID, user.IsAdmin)
+		principal = principalFor(user)
 	}
 	_, level, err := repositories.Resolve(ctx, principal, row.OwnerID, row.Name)
 	if err != nil {

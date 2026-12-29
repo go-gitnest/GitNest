@@ -26,3 +26,32 @@ func PrincipalForUser(user identity.User) Principal {
 	}
 	return User(user.ID, user.IsAdmin)
 }
+
+// PrincipalForCredential projects an authenticated API or Git credential
+// into the access service's representation.
+func PrincipalForCredential(credential identity.AccessCredential) Principal {
+	if credential.Installation != nil {
+		return Principal{Kind: KindAppInstallation, installation: credential.Installation}
+	}
+	return PrincipalForUser(credential.User)
+}
+
+// PrincipalForToken keeps the legacy PAT resolver seam usable by transports
+// whose account adapter returns the token metadata separately.
+func PrincipalForToken(user identity.User, token identity.Token) Principal {
+	if user.TokenCredential == nil {
+		user.TokenCredential = &identity.TokenCredential{
+			Kind: token.Kind, Scopes: token.Scopes, Selector: token.Selector,
+			SelectorOwnerID: token.SelectorOwnerID, Permissions: token.Permissions,
+		}
+	}
+	return PrincipalForUser(user)
+}
+
+// ApplicationAuthor identifies the app acting through this installation.
+func (p Principal) ApplicationAuthor() (id, slug string) {
+	if p.installation != nil {
+		return p.installation.AppID, p.installation.AppSlug
+	}
+	return "", ""
+}

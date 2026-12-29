@@ -467,8 +467,15 @@ func (s *PostgresStore) ListVisible(ctx context.Context, query ListQuery) ([]Rep
 	if query.OrganizationID != "" {
 		organizationID = query.OrganizationID
 	}
-	if !query.Viewer.IsAnonymous() {
+	if query.Viewer.UserID != "" {
 		viewerID = query.Viewer.UserID
+	}
+	var installed []string
+	if query.Viewer.installation != nil {
+		installed = query.Viewer.installation.RepositoryIDs
+		if len(installed) == 0 {
+			return []Repository{}, nil
+		}
 	}
 
 	rows, err := s.db.QueryContext(ctx, `
@@ -487,8 +494,10 @@ func (s *PostgresStore) ListVisible(ctx context.Context, query ListQuery) ([]Rep
 		  AND ($2::uuid IS NULL OR organization_id = $2::uuid)
 		  AND ($3::text = '' OR visibility = $3::text)
 		  AND ($4::text = '' OR name_folded LIKE $4::text)
+		  AND ($9::text[] IS NULL OR id = ANY($9::text[]::uuid[]))
 		  AND (
-		        visibility = 'public'
+		        $9::text[] IS NOT NULL
+		     OR visibility = 'public'
 		     OR ($5::uuid IS NOT NULL AND (
 		            owner_id = $5::uuid
 		            OR EXISTS (
@@ -526,7 +535,7 @@ func (s *PostgresStore) ListVisible(ctx context.Context, query ListQuery) ([]Rep
 		  )
 		ORDER BY updated_at DESC, id DESC
 		LIMIT $7 OFFSET $8`,
-		ownerID, organizationID, string(query.Visibility), query.NameQuery, viewerID, query.Viewer.IsInstanceAdmin, query.Limit, query.Offset)
+		ownerID, organizationID, string(query.Visibility), query.NameQuery, viewerID, query.Viewer.IsInstanceAdmin, query.Limit, query.Offset, installed)
 	if err != nil {
 		return nil, fmt.Errorf("list the repositories: %w", err)
 	}

@@ -64,13 +64,17 @@ import (
 // and what the nullable scan expects — an `INNER JOIN` would instead make the issue disappear,
 // which would be the opposite of the `ON DELETE SET NULL` decision the migration records.
 const issueReadColumns = `issues.id, issues.repository_id, issues.number, issues.title,
-	issues.body, issues.author_id, author.username, issues.state, issues.closed_at,
-	issues.closed_by, closer.username, issues.created_at, issues.updated_at, issues.version`
+	issues.body, issues.author_id, issues.author_app_id,
+	COALESCE(author.username, author_app.slug || '[bot]') AS author_name, issues.state, issues.closed_at,
+	issues.closed_by, issues.closed_by_app_id, COALESCE(closer.username, closer_app.slug || '[bot]') AS closer_name,
+	issues.created_at, issues.updated_at, issues.version`
 
 // issueFrom is the read query's source, with the two name joins.
 const issueFrom = `issues
 	LEFT JOIN users AS author ON author.id = issues.author_id
-	LEFT JOIN users AS closer ON closer.id = issues.closed_by`
+	LEFT JOIN users AS closer ON closer.id = issues.closed_by
+	LEFT JOIN apps AS author_app ON author_app.id = issues.author_app_id
+	LEFT JOIN apps AS closer_app ON closer_app.id = issues.closed_by_app_id`
 
 // PostgresStore is the database-backed store.
 type PostgresStore struct {
@@ -134,10 +138,10 @@ func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (Issue, e
 		input.Event.Detail["number"] = number
 
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO issues (id, repository_id, number, title, body, author_id, state)
-			VALUES ($1, $2, $3, $4, $5, $6, 'open')`,
+			INSERT INTO issues (id, repository_id, number, title, body, author_id, author_app_id, state)
+			VALUES ($1, $2, $3, $4, $5, NULLIF($6, '')::uuid, NULLIF($7, '')::uuid, 'open')`,
 			input.ID, input.RepositoryID, number, input.Title, input.Body,
-			nullableString(input.AuthorID)); err != nil {
+			input.AuthorID, input.AuthorAppID); err != nil {
 			return fmt.Errorf("insert the issue: %w", err)
 		}
 
@@ -349,16 +353,17 @@ func (s *PostgresStore) SetState(ctx context.Context, input StoreSetState) (Issu
 		if input.State == StateClosed {
 			err = tx.QueryRowContext(ctx, `
 				UPDATE issues
-				SET state = $3, closed_at = NOW(), closed_by = $4,
+				SET state = $3, closed_at = NOW(), closed_by = NULLIF($4, '')::uuid,
+				    closed_by_app_id = NULLIF($6, '')::uuid,
 				    version = version + 1, updated_at = NOW()
 				WHERE repository_id = $1 AND number = $2 AND state = $5
 				RETURNING id`,
 				input.RepositoryID, input.Number, string(input.State),
-				nullableString(input.Event.ActorID), string(input.Expect)).Scan(&id)
+				input.Event.ActorID, string(input.Expect), input.ClosedByAppID).Scan(&id)
 		} else {
 			err = tx.QueryRowContext(ctx, `
 				UPDATE issues
-				SET state = $3, closed_at = NULL, closed_by = NULL,
+				SET state = $3, closed_at = NULL, closed_by = NULL, closed_by_app_id = NULL,
 				    version = version + 1, updated_at = NOW()
 				WHERE repository_id = $1 AND number = $2 AND state = $4
 				RETURNING id`,
@@ -578,19 +583,21 @@ type rowScanner interface {
 func scanIssue(row rowScanner) (Issue, error) {
 	var issue Issue
 	var state string
-	var authorID, authorName, closedBy, closedByName sql.NullString
+	var authorID, authorAppID, authorName, closedBy, closedByAppID, closedByName sql.NullString
 	var closedAt sql.NullTime
 
 	if err := row.Scan(&issue.ID, &issue.RepositoryID, &issue.Number, &issue.Title, &issue.Body,
-		&authorID, &authorName, &state, &closedAt, &closedBy, &closedByName,
+		&authorID, &authorAppID, &authorName, &state, &closedAt, &closedBy, &closedByAppID, &closedByName,
 		&issue.CreatedAt, &issue.UpdatedAt, &issue.Version); err != nil {
 		return Issue{}, err
 	}
 
 	issue.State = State(state)
 	issue.AuthorID = authorID.String
+	issue.AuthorAppID = authorAppID.String
 	issue.AuthorName = authorName.String
 	issue.ClosedBy = closedBy.String
+	issue.ClosedByAppID = closedByAppID.String
 	issue.ClosedByName = closedByName.String
 	if closedAt.Valid {
 		at := closedAt.Time

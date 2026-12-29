@@ -83,34 +83,21 @@ func (a *TokenAuthenticator) Principal(r *http.Request) repository.Principal {
 		return repository.Anonymous()
 	}
 
-	user, token, err := a.tokens.ResolveToken(r.Context(), presented)
+	principal, err := a.resolve(r.Context(), presented)
 	if err != nil {
-		// The credential is not usable. **The value is never logged** — only the fact that
-		// a presented credential was refused, which is what an operator investigating a
-		// failed push needs, and which discloses nothing about the token itself.
-		a.log("git transport: the presented credential was refused",
-			"reason", credentialReason(err))
+		a.log("git transport: the presented credential was refused", "reason", credentialReason(err))
 		return repository.Anonymous()
 	}
-	kind := repository.CredentialKind(token.Kind)
-	if kind == "" {
-		kind = repository.CredentialClassicToken
-	}
-	return repository.TokenUser(user.ID, user.IsAdmin,
-		kind, token.Scopes,
-		string(token.Selector), token.SelectorOwnerID,
-		fineGrainedPermissions(token.Permissions))
+	return principal
 }
 
-func fineGrainedPermissions(permissions []identity.FineGrainedPermission) []repository.TokenRepositoryPermission {
-	result := make([]repository.TokenRepositoryPermission, 0, len(permissions))
-	for _, permission := range permissions {
-		result = append(result, repository.TokenRepositoryPermission{
-			Resource: permission.Resource, Level: permission.Level,
-			RepositoryID: permission.RepositoryID, OwnerID: permission.OwnerID,
-		})
+func (a *TokenAuthenticator) resolve(ctx context.Context, presented string) (repository.Principal, error) {
+	if resolver, ok := a.tokens.(identity.AccessCredentialResolver); ok {
+		credential, err := resolver.ResolveAccessCredential(ctx, presented)
+		return repository.PrincipalForCredential(credential), err
 	}
-	return result
+	user, token, err := a.tokens.ResolveToken(ctx, presented)
+	return repository.PrincipalForToken(user, token), err
 }
 
 // credentialReason classifies a refusal without echoing anything derived from the token.
@@ -205,10 +192,10 @@ func decodeBasic(encoded string) (string, bool) {
 	// The password wins when it could be a token, because that is the shape a user types
 	// at a prompt and the more likely intent. Otherwise the username is tried, which is
 	// the credential-helper shape.
-	if identity.ValidateTokenShape(password) == nil {
+	if identity.LooksLikeAccessToken(password) {
 		return password, true
 	}
-	if identity.ValidateTokenShape(user) == nil {
+	if identity.LooksLikeAccessToken(user) {
 		return user, true
 	}
 	return "", false

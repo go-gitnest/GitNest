@@ -262,7 +262,10 @@ func (h *Handler) rateLimited(handler http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		credential, _ := bearerCredential(r.Header.Get("Authorization"))
 		class := ratelimit.Unauthenticated
-		if !h.authenticator.Principal(r).IsAnonymous() {
+		principal := h.authenticator.Principal(r)
+		if principal.Kind == repository.KindAppInstallation {
+			class = ratelimit.AppInstallation
+		} else if !principal.IsAnonymous() {
 			class = ratelimit.Authenticated
 		}
 		decision, err := h.rateLimiter.Check(r.Context(), credential, ratelimit.RequestSource(r), class)

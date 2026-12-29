@@ -17,6 +17,10 @@ type TokenKind string
 const (
 	TokenKindClassic     TokenKind = "classic"
 	TokenKindFineGrained TokenKind = "fine_grained"
+	// These credential kinds are emitted by the OAuth and GitHub App
+	// resolvers. They are not accepted by PAT creation, but share the token
+	// authentication seam used by API and Git transports.
+	TokenKindOAuth TokenKind = "oauth"
 	// Short aliases keep the domain pleasant for callers that already use
 	// Kind-prefixed enums elsewhere in identity.
 	KindClassic     = TokenKindClassic

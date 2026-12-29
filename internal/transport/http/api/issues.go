@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-gitnest/GitNest/internal/issues"
+	"github.com/go-gitnest/GitNest/internal/permission"
 	"github.com/go-gitnest/GitNest/internal/repository"
 	"github.com/go-gitnest/GitNest/internal/tasks"
 )
@@ -110,14 +111,14 @@ func newIssueResponse(issue issues.Issue) issueResponse {
 	}
 	p := tasks.Parse(issue.Body)
 	response.Tasks = taskProgressResponse{Total: p.Total, Completed: p.Completed, Percent: p.Percent()}
-	if issue.AuthorID != "" {
+	if issue.AuthorID != "" || issue.AuthorAppID != "" {
 		response.Author = &issueUser{Login: issue.AuthorName}
 	}
 	if issue.ClosedAt != nil {
 		closed := formatIssueTime(*issue.ClosedAt)
 		response.ClosedAt = &closed
 	}
-	if issue.ClosedBy != "" {
+	if issue.ClosedBy != "" || issue.ClosedByAppID != "" {
 		response.ClosedBy = &issueUser{Login: issue.ClosedByName}
 	}
 	return response
@@ -574,11 +575,12 @@ func resolveIssueRepository(
 	w http.ResponseWriter, r *http.Request, accounts AccountService,
 	owners RepositoryOwnerLookup, repositories RepositoryService,
 ) (repository.Repository, repository.Principal, bool) {
-	row, _, _, ok := resolveRepository(w, r, accounts, owners, repositories, repository.LevelNone)
+	principal, ok := resourcePrincipal(w, r, accounts)
 	if !ok {
 		return repository.Repository{}, repository.Principal{}, false
 	}
-	return row, principalFor(viewer(r, accounts)), true
+	row, _, _, ok := resolveRepositoryFor(w, r, owners, repositories, principal, repository.LevelNone, permission.Issues)
+	return row, principal, ok
 }
 
 // issueNumber reads the issue number from the path.

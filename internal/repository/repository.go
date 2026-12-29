@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
+	"github.com/go-gitnest/GitNest/internal/identity"
 )
 
 // Visibility is who may read a repository without a grant.
@@ -79,7 +80,8 @@ const (
 	// KindAnonymous is a caller with no credential.
 	KindAnonymous PrincipalKind = "anonymous"
 	// KindUser is an authenticated account.
-	KindUser PrincipalKind = "user"
+	KindUser            PrincipalKind = "user"
+	KindAppInstallation PrincipalKind = "app_installation"
 )
 
 // CredentialKind identifies a credential restriction carried by a principal.
@@ -90,6 +92,7 @@ type CredentialKind string
 const (
 	CredentialClassicToken     CredentialKind = "classic"
 	CredentialFineGrainedToken CredentialKind = "fine_grained"
+	CredentialOAuthToken       CredentialKind = "oauth"
 )
 
 // TokenRepositoryPermission is the repository-facing projection of a
@@ -129,6 +132,7 @@ type Principal struct {
 	// refuses them.
 	IsInstanceAdmin    bool
 	TokenAuthorization *TokenAuthorization
+	installation       *identity.InstallationCredential
 }
 
 // Anonymous is the principal of a caller with no credential.
@@ -157,7 +161,7 @@ func TokenUser(id string, isInstanceAdmin bool, kind CredentialKind, scopes []st
 
 // IsAnonymous reports whether the principal has no credential.
 func (p Principal) IsAnonymous() bool {
-	return p.Kind != KindUser || p.UserID == ""
+	return (p.Kind != KindUser || p.UserID == "") && p.Kind != KindAppInstallation
 }
 
 // Repository is repository metadata.
@@ -376,6 +380,7 @@ type ListQuery struct {
 // Page is one page of a listing.
 type Page struct {
 	Repositories []Repository
+	Total        int
 	// HasMore reports whether at least one more visible repository exists. It
 	// is derived from an extra row, not from a count, so no total that could
 	// include hidden repositories is ever computed.

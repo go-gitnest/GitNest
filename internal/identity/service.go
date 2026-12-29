@@ -34,6 +34,8 @@ type Service struct {
 	store  Store
 	hasher Hasher
 	now    func() time.Time
+	oauth  *OAuthService
+	apps   *AppService
 
 	sessionLifetime    time.Duration
 	invitationLifetime time.Duration

@@ -125,12 +125,16 @@ func RegisterOrganizations(mux *http.ServeMux, accounts AccountService, owners R
 		writeAPIJSON(w, http.StatusOK, false, newOrganizationResponse(updated))
 	})
 	mux.HandleFunc("GET /api/v1/orgs/{org}/members", func(w http.ResponseWriter, r *http.Request) {
-		org, err := service.Get(r.Context(), principalFor(viewer(r, accounts)), r.PathValue("org"))
+		principal, ok := resourcePrincipal(w, r, accounts)
+		if !ok {
+			return
+		}
+		org, err := service.Get(r.Context(), principal, r.PathValue("org"))
 		if err != nil {
 			writeDomainError(w, err)
 			return
 		}
-		members, err := service.ListMembers(r.Context(), organizations.MemberListInput{Actor: principalFor(viewer(r, accounts)), OrganizationID: org.ID, Search: r.URL.Query().Get("query")})
+		members, err := service.ListMembers(r.Context(), organizations.MemberListInput{Actor: principal, OrganizationID: org.ID, Search: r.URL.Query().Get("query")})
 		if err != nil {
 			writeDomainError(w, err)
 			return
