@@ -137,7 +137,16 @@ func (a *App) Run(ctx context.Context) error {
 		return fmt.Errorf("prepare the repository content reader: %w", err)
 	}
 	api.RegisterRepositories(mux, accounts, owners, repositories, content)
-	api.RegisterCheckRuns(mux, accounts, owners, repositories, pullrequest.NewLifecycleService(repositories, pullrequest.NewPostgresStore(db.DB), nil))
+	// References and the inbox are built before the pull-request surface
+	// so its body writes resolve qualified references through the shared
+	// decision and a merge's linked-issue closures fan out in the merge
+	// transaction, on the same terms as issue writes.
+	refs := references.NewService(accounts, repositories)
+	inbox := notifications.NewService(db.DB, func(tx *sql.Tx) notifications.RepositoryAccess {
+		return repository.NewService(repositoryStore.WithAccessTransaction(tx)).
+			WithOrganizationAccess(organizations.NewService(organizationStore.WithAccessTransaction(tx)))
+	})
+	api.RegisterCheckRuns(mux, accounts, owners, repositories, pullrequest.NewLifecycleService(repositories, pullrequest.NewPostgresStore(db.DB).WithNotifications(inbox), nil).WithReferences(refs))
 	api.RegisterSettings(mux, accounts, owners, repositories)
 	api.RegisterTransfers(mux, accounts, owners, repositories)
 	api.RegisterOrganizations(mux, accounts, owners, organizationService, repositories)
@@ -146,10 +155,6 @@ func (a *App) Run(ctx context.Context) error {
 		return fmt.Errorf("prepare the activity service: %w", err)
 	}
 	api.RegisterActivity(mux, accounts, owners, repositories, organizationService, activityService)
-	inbox := notifications.NewService(db.DB, func(tx *sql.Tx) notifications.RepositoryAccess {
-		return repository.NewService(repositoryStore.WithAccessTransaction(tx)).
-			WithOrganizationAccess(organizations.NewService(organizationStore.WithAccessTransaction(tx)))
-	})
 	api.RegisterNotifications(mux, accounts, owners, repositories, inbox)
 	linkSigner, err := emailLinkSigner(a.config)
 	if err != nil {
@@ -160,7 +165,6 @@ func (a *App) Run(ctx context.Context) error {
 	// The issue surface. It is built on the issue service, which answers its own access
 	// questions through the same repository service the other transports call — so a page,
 	// a payload, and a Git operation cannot disagree about who may see what.
-	refs := references.NewService(accounts, repositories)
 	issueService := issues.NewService(repositories, issues.NewPostgresStore(db.DB).WithNotifications(inbox)).
 		WithReferences(refs)
 	api.RegisterIssues(mux, accounts, owners, repositories, issueService)

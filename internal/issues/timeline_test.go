@@ -70,3 +70,36 @@ func TestClosingReferencesRequireTargetWriteEvenForAuthor(t *testing.T) {
 		t.Fatal("expected one audited close across two attempts")
 	}
 }
+
+func TestTimelineClosedByPullRequestAttributionVisibility(t *testing.T) {
+	f := newFixture(t, repository.LevelWrite)
+	issue := f.open(t, author(aliceID), "closed by a merge")
+	levels := timelineAccess{repoID: repository.LevelRead}
+	f.service.access = levels
+	f.store.timeline = []TimelineRow{{
+		ID: "001", ClosedByPullRequestRepositoryID: "private",
+		TimelineEvent: TimelineEvent{
+			Action: "issue.closed", From: "open", To: "closed",
+			ClosedByPullRequestOwner: "owner", ClosedByPullRequestRepository: "secret",
+			ClosedByPullRequestNumber: 9,
+		},
+	}}
+	input := TimelineInput{GetInput: GetInput{Actor: author(bobID), RepositoryID: repoID, Number: issue.Number}}
+	page, err := f.service.Timeline(t.Context(), input)
+	if err != nil || len(page.Events) != 1 {
+		t.Fatalf("timeline = %+v, %v", page, err)
+	}
+	// The closure is the issue's own history and stays; the private
+	// pull request's identity does not.
+	event := page.Events[0]
+	if event.Action != "issue.closed" || event.ClosedByPullRequestNumber != 0 ||
+		event.ClosedByPullRequestOwner != "" || event.ClosedByPullRequestRepository != "" {
+		t.Fatalf("private attribution leaked: %+v", event)
+	}
+	levels["private"] = repository.LevelRead
+	page, err = f.service.Timeline(t.Context(), input)
+	if err != nil || len(page.Events) != 1 || page.Events[0].ClosedByPullRequestNumber != 9 ||
+		page.Events[0].ClosedByPullRequestRepository != "secret" {
+		t.Fatalf("visible attribution = %+v, %v", page, err)
+	}
+}
