@@ -136,9 +136,9 @@ type lfsErrorResponse struct {
 // authenticator. A separate handler would be a second place for an access decision
 // to be made.
 func (h *Handler) registerLFS(mux *http.ServeMux) {
-	mux.HandleFunc("POST /{owner}/{repo}/"+lfsBatchPath, h.lfsBatch)
-	mux.HandleFunc("PUT /{owner}/{repo}/"+lfsObjectPath, h.lfsUpload)
-	mux.HandleFunc("GET /{owner}/{repo}/"+lfsObjectPath, h.lfsDownload)
+	mux.HandleFunc("POST /{owner}/{repo}/"+lfsBatchPath, h.rateLimited(h.lfsBatch))
+	mux.HandleFunc("PUT /{owner}/{repo}/"+lfsObjectPath, h.rateLimited(h.lfsUpload))
+	mux.HandleFunc("GET /{owner}/{repo}/"+lfsObjectPath, h.rateLimited(h.lfsDownload))
 }
 
 // lfsBatch is the batch negotiation.

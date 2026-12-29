@@ -35,8 +35,9 @@ const CSRFTokenHeader = "X-CSRF-Token"
 // `documentation_url` arrives with the API workstream in phase 4, which owns the
 // published shape; until then the field is simply absent rather than empty.
 type ErrorResponse struct {
-	Message string       `json:"message"`
-	Errors  []FieldError `json:"errors,omitempty"`
+	Message          string       `json:"message"`
+	Errors           []FieldError `json:"errors,omitempty"`
+	DocumentationURL string       `json:"documentation_url,omitempty"`
 }
 
 // FieldError names one rejected field.
@@ -56,7 +57,50 @@ func writeError(w http.ResponseWriter, status int, message string, fieldErrors .
 	// error can reveal whether a resource exists, so nothing here is cacheable.
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(ErrorResponse{Message: message, Errors: fieldErrors})
+	response := ErrorResponse{Message: message, Errors: fieldErrors}
+	// VersionMiddleware marks production /api/v1 responses with the selected
+	// version.  The URL is additive for those W4 responses, while direct legacy
+	// handler users retain the original not-found bytes.
+	if w.Header().Get("X-GitHub-Api-Version") != "" {
+		response.DocumentationURL = DocumentationURL
+	}
+	if body, err := EncodeJSON(response); err == nil {
+		_, _ = w.Write(body)
+	}
+}
+
+// DocumentationURL is the stable landing page used by errors from the public
+// versioned API.  It is kept in one place so clients can safely bookmark it and
+// handlers never derive a URL from an internal route or database value.
+const DocumentationURL = "/docs/reference/api"
+
+// WriteAPIError writes the complete W4 error envelope.  The legacy writeError
+// helper intentionally remains available to preserve the byte shape of the
+// pre-W4 not-found responses used by existing clients and tests.
+func WriteAPIError(w http.ResponseWriter, status int, message string, fieldErrors ...FieldError) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	if body, err := EncodeJSON(ErrorResponse{
+		Message: message, Errors: fieldErrors, DocumentationURL: DocumentationURL,
+	}); err == nil {
+		_, _ = w.Write(body)
+	}
+}
+
+// MapError is the public error mapper used by new API routes.  It deliberately
+// drops implementation details and returns a generic 500 for unknown errors.
+func MapError(err error) (status int, message string) {
+	if mapped, mappedMessage := statusFor(err); mapped != 0 {
+		return mapped, mappedMessage
+	}
+	return http.StatusInternalServerError, "the request could not be completed"
+}
+
+// WriteMappedError maps an application error without exposing internals.
+func WriteMappedError(w http.ResponseWriter, err error) {
+	status, message := MapError(err)
+	WriteAPIError(w, status, message)
 }
 
 // writeJSON sends a JSON body.
@@ -64,7 +108,9 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	if encoded, err := EncodeJSON(body); err == nil {
+		_, _ = w.Write(encoded)
+	}
 }
 
 // maxRequestBody bounds a request body, so a client cannot make the server read
@@ -163,6 +209,8 @@ func newUserResponse(user identity.User) UserResponse {
 //	429 throttled
 func statusFor(err error) (int, string) {
 	switch {
+	case errors.Is(err, ErrPreconditionFailed):
+		return http.StatusPreconditionFailed, "the resource has changed since it was read"
 	case errors.Is(err, identity.ErrInvalidCredentials):
 		// Deliberately generic: it must not disclose whether the account exists.
 		return http.StatusUnauthorized, "invalid credentials"
@@ -378,6 +426,21 @@ func writeValidationError(w http.ResponseWriter, err error) {
 		Field:    field,
 		Code:     "invalid",
 		Message:  err.Error(),
+	})
+}
+
+// WriteValidationError is the W4 mapper for field-level failures.  It keeps
+// the legacy helper above byte-compatible for existing routes while giving new
+// routes the complete documented envelope.
+func WriteValidationError(w http.ResponseWriter, resource string, field string, code string, message string) {
+	if resource == "" {
+		resource = "request"
+	}
+	if code == "" {
+		code = "invalid"
+	}
+	WriteAPIError(w, http.StatusUnprocessableEntity, "validation failed", FieldError{
+		Resource: resource, Field: field, Code: code, Message: message,
 	})
 }
 

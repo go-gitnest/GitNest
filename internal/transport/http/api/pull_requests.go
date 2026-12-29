@@ -518,7 +518,10 @@ func (a *pullRequestAPI) get(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	writeAPIJSON(w, http.StatusOK, false, a.newPullRequestResponse(r.Context(), req, pr))
+	response := a.newPullRequestResponse(r.Context(), req, pr)
+	if err := WriteConditionalJSON(w, r, http.StatusOK, pr.UpdatedAt, response); err != nil {
+		writeDomainError(w, err)
+	}
 }
 
 // pullRequestPatch is the accepted update request. Every field is a
@@ -547,6 +550,25 @@ func (a *pullRequestAPI) update(w http.ResponseWriter, r *http.Request) {
 	var patch pullRequestPatch
 	if !decodePullRequestJSON(w, r, &patch) {
 		return
+	}
+	if ifMatch := r.Header.Get("If-Match"); ifMatch != "" {
+		current, err := a.services.Lifecycle.Get(r.Context(), pullrequest.GetInput{
+			Actor: req.principal, RepositoryID: req.row.ID, Number: number,
+		})
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		currentResponse := a.newPullRequestResponse(r.Context(), req, current)
+		currentTag, err := StrongETag(current.UpdatedAt, currentResponse)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		if err := CheckIfMatch(ifMatch, currentTag); err != nil {
+			WriteAPIError(w, http.StatusPreconditionFailed, "the resource has changed since it was read")
+			return
+		}
 	}
 	updated, ok := a.applyPatch(w, r, req, number, patch)
 	if !ok {

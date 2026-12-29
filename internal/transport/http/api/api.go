@@ -7,7 +7,7 @@ package api
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -54,6 +54,13 @@ func Register(mux *http.ServeMux, db ReadinessChecker) {
 		}
 		writeStatus(w, http.StatusOK, "ready")
 	})
+	// A small plain-text metric keeps deprecated-route use observable without
+	// introducing a metrics dependency or exposing request details.
+	mux.HandleFunc("GET /api/metrics", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = fmt.Fprintf(w, "gitnest_deprecated_endpoint_total %d\n", DeprecatedEndpointCount())
+	})
 }
 
 func writeStatus(w http.ResponseWriter, code int, value string) {
@@ -63,9 +70,12 @@ func writeStatus(w http.ResponseWriter, code int, value string) {
 	w.WriteHeader(code)
 
 	info := buildinfo.Current()
-	_ = json.NewEncoder(w).Encode(status{
+	body, err := EncodeJSON(status{
 		Status:  value,
 		Version: info.Version,
 		Commit:  info.Commit,
 	})
+	if err == nil {
+		_, _ = w.Write(body)
+	}
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/organizations"
 	platformgit "github.com/go-gitnest/GitNest/internal/platform/git"
 	"github.com/go-gitnest/GitNest/internal/platform/postgres"
+	"github.com/go-gitnest/GitNest/internal/platform/ratelimit"
 	"github.com/go-gitnest/GitNest/internal/platform/storage"
 	"github.com/go-gitnest/GitNest/internal/platform/systemd"
 	"github.com/go-gitnest/GitNest/internal/pullrequest"
@@ -79,6 +80,7 @@ func (a *App) Run(ctx context.Context) error {
 
 	mux := http.NewServeMux()
 	api.Register(mux, db)
+	rateLimiter := ratelimit.NewWithDB(db.DB, ratelimit.DefaultConfig())
 	// The account endpoints share one service instance, so everything that asks
 	// an access question — this transport today, others later — gets the same
 	// answer from the same code.
@@ -279,6 +281,7 @@ func (a *App) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	gitTransport.WithRateLimiter(rateLimiter)
 	// The LFS batch returns absolute action URLs, and the configured public URL is
 	// authoritative for them: it is correct behind a proxy, where the request's Host
 	// is not the URL the client used.
@@ -296,6 +299,11 @@ func (a *App) Run(ctx context.Context) error {
 	// before the headers were set, which is the instance-wide guarantee the threat
 	// model asks for and would not have held.
 	dispatched := application.AssetHandler(renderer.StaticHandler(mux))
+	// Version negotiation and conditional requests are shared API plumbing. They
+	// wrap the complete route table so the existing resource handlers gain the
+	// same response contract without duplicating checks in every handler.
+	dispatched = api.VersionMiddleware(api.ConditionalMiddleware(dispatched))
+	dispatched = middleware.RateLimit(rateLimiter, nil, dispatched)
 
 	// The correlation identifier is assigned before the access log runs, so a
 	// request line and everything the handler logs share one identifier.
