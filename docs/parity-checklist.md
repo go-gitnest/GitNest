@@ -234,7 +234,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] Rename, mode-change, binary, and submodule markers — P3
 - [ ] Whitespace-only change indication — P3
 - [ ] Collapse and expand context, and per-file viewed state — P3
-- [ ] Server-side caps with a truncation marker and lazy file loading — P3
+- [x] Server-side caps with a truncation marker and lazy file loading — P3
 - [ ] File tree navigation with keyboard access — P3
 - [ ] Commit-by-commit view within a pull request — P3
 - [ ] Compare page with two-dot base-to-head comparison — P3

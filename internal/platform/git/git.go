@@ -128,6 +128,9 @@ type Request struct {
 	// separator has to sit between two groups, and because a path is checked by
 	// the path rule rather than by the argument rule.
 	Paths []string
+	// exactPaths makes validated paths match file entries without matching their
+	// descendants. The diff engine uses this for file/directory replacements.
+	exactPaths bool
 	// Config holds Git configuration overrides, each written as `key=value`.
 	// They are passed with `-c` before the subcommand, because a Git that reads
 	// no configuration file (see Environment) must be told its limits on the
@@ -304,7 +307,13 @@ func (r *Runner) Run(ctx context.Context, request Request) (Result, error) {
 			// The separator ends option and revision parsing, so everything after
 			// it is a path.
 			args = append(args, "--")
-			args = append(args, request.Paths...)
+			if request.exactPaths {
+				for _, path := range request.Paths {
+					args = append(args, exactDiffPathspec(path))
+				}
+			} else {
+				args = append(args, request.Paths...)
+			}
 		}
 	} else {
 		args = append(args, string(request.Service))

@@ -1,4 +1,4 @@
-// Unified and split diff rendering (W3.3).
+// Unified and split diff rendering (W3.3), with large-diff behavior (W3.4).
 //
 // Rows arrive prepared by rows.ts; this file only renders them. Source text is
 // a React text child everywhere, so it is escaped by construction and never
@@ -6,10 +6,23 @@
 // cannot render a patch (binary, submodule, symlink, cut by a cap, mode-only)
 // show a labeled summary instead. Every string comes from the message
 // catalogue through `t`, as on the other surfaces.
+//
+// A large comparison renders only the first page of files; the reader reveals
+// the next page explicitly, with shown/total counts so a partial list is
+// never mistaken for the whole change. A large or truncated file likewise
+// starts as its labeled summary with a load-patch affordance: this component
+// never fetches, it reports the request through `onLoadFilePatch` and the
+// caller (W3.19) supplies the patch, or the already-present patch is
+// revealed in place.
 
-import { useMemo, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import type { Translate } from '../../messages'
-import type { DiffFile } from './model'
+import {
+  DEFAULT_INITIAL_FILE_LIMIT,
+  DEFAULT_LARGE_FILE_PATCH_BYTES,
+  needsLazyPatch,
+  type DiffFile,
+} from './model'
 import {
   buildFileTree,
   parsePatch,
@@ -32,6 +45,33 @@ export interface DiffViewerProps {
   readonly contextLines?: number
   /** Notified when a file's viewed state changes, for persistence upstream. */
   readonly onViewedChange?: (path: string, viewed: boolean) => void
+  /**
+   * Files rendered before the reader asks for more (default
+   * DEFAULT_INITIAL_FILE_LIMIT). The rest stay reachable from the file tree
+   * and keyboard navigation, which reveal them on demand.
+   */
+  readonly initialFileLimit?: number
+  /** Files each "load more" reveals; defaults to the initial limit. */
+  readonly filePageSize?: number
+  /**
+   * Patch size above which a file starts as a summary with a load affordance
+   * (default DEFAULT_LARGE_FILE_PATCH_BYTES). Truncated files are always
+   * lazy, whatever this is set to.
+   */
+  readonly largeFilePatchBytes?: number
+  /**
+   * Asked to supply a lazy file's patch when the reader requests it. The
+   * viewer does no fetching itself; the caller replaces the file (or not —
+   * a patch already present is revealed in place either way).
+   */
+  readonly onLoadFilePatch?: (path: string) => void
+}
+
+/** A page size the reader can actually page by; anything else is the default. */
+function pageSize(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback
+  const size = Math.floor(value)
+  return size >= 1 ? size : fallback
 }
 
 /**
@@ -49,13 +89,55 @@ export function DiffViewer({
   initialViewMode = 'unified',
   contextLines = 3,
   onViewedChange,
+  initialFileLimit,
+  filePageSize,
+  largeFilePatchBytes = DEFAULT_LARGE_FILE_PATCH_BYTES,
+  onLoadFilePatch,
 }: DiffViewerProps): ReactElement {
   const [viewMode, setViewMode] = useState<DiffViewMode>(initialViewMode)
   const [viewed, setViewed] = useState<ReadonlySet<string>>(new Set())
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [activePath, setActivePath] = useState<string | undefined>(files[0]?.path)
+  // The initial limit is read once, at mount; later prop changes do not
+  // yank already-revealed files away or reveal new ones unasked.
+  const [initialLimit] = useState(() => pageSize(initialFileLimit, DEFAULT_INITIAL_FILE_LIMIT))
+  const [visibleCount, setVisibleCount] = useState(initialLimit)
+  const [pendingFocus, setPendingFocus] = useState<string | undefined>(undefined)
   const sections = useRef(new Map<string, HTMLElement>())
   const tree = useMemo(() => buildFileTree(files), [files])
+
+  const lazyThreshold =
+    Number.isFinite(largeFilePatchBytes) && largeFilePatchBytes >= 0
+      ? largeFilePatchBytes
+      : DEFAULT_LARGE_FILE_PATCH_BYTES
+  const shownCount = Math.min(Math.max(visibleCount, 0), files.length)
+  const visibleFiles = files.slice(0, shownCount)
+  const paging = files.length > initialLimit
+
+  function loadMoreFiles(): void {
+    const size = pageSize(filePageSize, initialLimit)
+    setVisibleCount(Math.min(files.length, shownCount + size))
+  }
+
+  function focusSection(path: string): boolean {
+    const section = sections.current.get(path)
+    if (!section) return false
+    section.focus()
+    if (typeof section.scrollIntoView === 'function') {
+      section.scrollIntoView({ block: 'start' })
+    }
+    return true
+  }
+
+  // A file revealed by navigation only exists after the render that expands
+  // the page to include it, so its focus lands here rather than in focusFile.
+  useEffect(() => {
+    if (pendingFocus !== undefined && focusSection(pendingFocus)) {
+      setPendingFocus(undefined)
+    }
+    // shownCount is the render that mounts the revealed section.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingFocus, shownCount])
 
   function focusFile(path: string): void {
     setActivePath(path)
@@ -65,13 +147,11 @@ export function DiffViewer({
       next.delete(path)
       return next
     })
-    const section = sections.current.get(path)
-    if (section) {
-      section.focus()
-      if (typeof section.scrollIntoView === 'function') {
-        section.scrollIntoView({ block: 'start' })
-      }
-    }
+    // Navigating to a file past the current page reveals up to it; the tree
+    // and j/k reach every file, not only the rendered page.
+    const index = files.findIndex((file) => file.path === path)
+    if (index >= shownCount) setVisibleCount(index + 1)
+    if (!focusSection(path)) setPendingFocus(path)
   }
 
   function moveActive(delta: number): void {
@@ -168,7 +248,7 @@ export function DiffViewer({
         />
       </nav>
 
-      {files.map((file) => (
+      {visibleFiles.map((file) => (
         <DiffFileSection
           key={file.path}
           t={t}
@@ -178,14 +258,30 @@ export function DiffViewer({
           viewed={viewed.has(file.path)}
           collapsed={collapsed.has(file.path)}
           active={file.path === activePath}
+          largeFilePatchBytes={lazyThreshold}
+          canLoadPatch={onLoadFilePatch !== undefined}
           sectionRef={(element) => {
             if (element) sections.current.set(file.path, element)
             else sections.current.delete(file.path)
           }}
           onToggleCollapsed={() => toggleCollapsed(file.path)}
           onToggleViewed={(nextViewed) => toggleViewed(file.path, nextViewed)}
+          onLoadPatch={() => onLoadFilePatch?.(file.path)}
         />
       ))}
+
+      {paging ? (
+        <div className="diff-paging">
+          <span role="status" className="hint">
+            {t('app.diff.showing_files', shownCount, files.length)}
+          </span>
+          {shownCount < files.length ? (
+            <button type="button" onClick={loadMoreFiles}>
+              {t('app.diff.load_more_files')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -238,9 +334,13 @@ interface DiffFileSectionProps {
   readonly viewed: boolean
   readonly collapsed: boolean
   readonly active: boolean
+  readonly largeFilePatchBytes: number
+  /** The caller can supply a patch on request (see onLoadFilePatch). */
+  readonly canLoadPatch: boolean
   readonly sectionRef: (element: HTMLElement | null) => void
   readonly onToggleCollapsed: () => void
   readonly onToggleViewed: (viewed: boolean) => void
+  readonly onLoadPatch: () => void
 }
 
 function DiffFileSection({
@@ -251,13 +351,32 @@ function DiffFileSection({
   viewed,
   collapsed,
   active,
+  largeFilePatchBytes,
+  canLoadPatch,
   sectionRef,
   onToggleCollapsed,
   onToggleViewed,
+  onLoadPatch,
 }: DiffFileSectionProps): ReactElement {
   const hunks = useMemo(() => parsePatch(file.patch), [file.patch])
   const summary = summarizeFile(file, hunks)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const [patchRequested, setPatchRequested] = useState(false)
+  // A lazy file shows its summary until the reader asks for the patch. The
+  // request reveals a patch that is already present; with none present, the
+  // summary (and its truncation label) stays until the caller supplies one,
+  // so the file is never presented as complete in the meantime.
+  const lazy = needsLazyPatch(file, largeFilePatchBytes)
+  const showLazySummary = lazy && !(patchRequested && hunks.length > 0)
+  // With no caller to load from and no patch to reveal, a load button would
+  // promise something nothing can deliver, so it is not offered.
+  const offerLoad = canLoadPatch || file.patch !== ''
+
+  function requestPatch(): void {
+    if (patchRequested) return
+    setPatchRequested(true)
+    onLoadPatch()
+  }
   const prepareOptions = useMemo(
     () => ({ contextLines, expanded }),
     [contextLines, expanded],
@@ -295,6 +414,11 @@ function DiffFileSection({
         {file.modeChanged ? (
           <span className="hint">{t('app.diff.mode_change', file.oldMode, file.newMode)}</span>
         ) : null}
+        {file.truncated ? (
+          // In the header, so the label survives collapsing the file: a
+          // truncated file is labeled as such however it is folded.
+          <span className="hint diff-truncated-badge">{t('app.diff.truncated_badge')}</span>
+        ) : null}
         <span className="diff-counts">
           <span className="diff-count-add">{`+${file.additions}`}</span>{' '}
           <span className="diff-count-delete">{`−${file.deletions}`}</span>
@@ -309,7 +433,26 @@ function DiffFileSection({
         </label>
       </header>
 
-      {collapsed ? null : summary !== 'patch' ? (
+      {collapsed ? null : showLazySummary ? (
+        <>
+          <p className="diff-summary">
+            {t(file.truncated ? 'app.diff.summary.truncated' : 'app.diff.summary.large')}
+          </p>
+          {offerLoad ? (
+            <button
+              type="button"
+              className="diff-load-patch"
+              disabled={patchRequested}
+              onClick={requestPatch}
+            >
+              {t(
+                patchRequested ? 'app.diff.load_patch_requested' : 'app.diff.load_patch',
+                file.path,
+              )}
+            </button>
+          ) : null}
+        </>
+      ) : summary !== 'patch' ? (
         <p className="diff-summary">{t(`app.diff.summary.${summary}`)}</p>
       ) : (
         <>

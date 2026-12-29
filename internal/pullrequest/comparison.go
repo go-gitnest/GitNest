@@ -189,10 +189,7 @@ func (s *Service) Compare(ctx context.Context, input CompareInput) (Comparison, 
 		return Comparison{}, err
 	}
 
-	alternates := []string{}
-	if basePath != headPath {
-		alternates = append(alternates, filepath.Join(basePath, "objects"))
-	}
+	alternates := comparisonAlternates(basePath, headPath)
 	mergeBase, err := s.mergeBase(ctx, headPath, baseOID, headOID, alternates)
 	if err != nil {
 		return Comparison{}, fmt.Errorf("%w: merge base: %v", ErrComparisonUnavailable, err)
@@ -280,6 +277,13 @@ func mapAccessError(err error) error {
 		return ErrNotFound
 	}
 	return err
+}
+
+func comparisonAlternates(basePath, headPath string) []string {
+	if basePath == headPath {
+		return nil
+	}
+	return []string{filepath.Join(basePath, "objects")}
 }
 
 func (s *Service) resolveBranch(ctx context.Context, repositoryPath, branch string) (string, error) {

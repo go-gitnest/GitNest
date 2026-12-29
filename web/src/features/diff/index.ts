@@ -1,7 +1,15 @@
-// Diff rendering surface (W3.3): the model mirroring the Go comparison, the
-// pure row preparation, and the viewer component.
+// Diff rendering surface (W3.3, large-diff behavior W3.4): the model
+// mirroring the Go comparison, the pure row preparation, and the viewer
+// component.
 
-export type { DiffFile, DiffResult } from './model'
+export {
+  DEFAULT_INITIAL_FILE_LIMIT,
+  DEFAULT_LARGE_FILE_PATCH_BYTES,
+  diffFilePatchSize,
+  needsLazyPatch,
+  type DiffFile,
+  type DiffResult,
+} from './model'
 export {
   buildFileTree,
   parsePatch,

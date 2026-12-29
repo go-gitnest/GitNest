@@ -94,6 +94,46 @@ func TestDiffReturnsTruncationMarkerAtFileCap(t *testing.T) {
 	}
 }
 
+func TestDiffPageRespectsTotalPatchByteCap(t *testing.T) {
+	h := newHarness(t)
+	path := h.initBare("01920000-0000-7000-8000-000000000072")
+	base := plumbingCommit(t, h.gitPath, path, plumbingTree(t, h.gitPath, path, ""), "", "base")
+	blob := plumbingBlob(t, h.gitPath, path, strings.Repeat("line\n", 60))
+	tree := plumbingTree(t, h.gitPath, path,
+		"100644 blob "+blob+"\ta.txt\n"+
+			"100644 blob "+blob+"\tb.txt\n"+
+			"100644 blob "+blob+"\tc.txt\n")
+	head := plumbingCommit(t, h.gitPath, path, tree, base, "head")
+	request := DiffRequest{RepositoryPath: path, Base: base, Head: head, Limits: DiffLimits{MaxBytes: 700}}
+
+	page, err := h.runner.Diff(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !page.Truncated || page.TruncationReason != "total_bytes" || page.FileCount != 2 || len(page.Files) != 2 {
+		t.Fatalf("page truncation = (%t, %q), file count = %d/%d, want total byte truncation after two entries", page.Truncated, page.TruncationReason, page.FileCount, len(page.Files))
+	}
+	first, limited := page.Files[0], page.Files[1]
+	if first.Path != "a.txt" || first.Truncated || first.Patch == "" ||
+		page.TotalBytes != int64(len(first.Patch)) || page.TotalBytes > request.Limits.MaxBytes {
+		t.Fatalf("first file = %q, truncated = %t, patch bytes = %d, page bytes = %d", first.Path, first.Truncated, len(first.Patch), page.TotalBytes)
+	}
+	if limited.Path != "b.txt" || !limited.Truncated || limited.TruncationReason != "total_bytes" || limited.Patch != "" || limited.PatchBytes != 0 {
+		t.Fatalf("limited file = %q, truncation = (%t, %q), patch bytes = %d/%d", limited.Path, limited.Truncated, limited.TruncationReason, len(limited.Patch), limited.PatchBytes)
+	}
+	if page.NextOffset == nil || *page.NextOffset != 2 {
+		t.Fatalf("next offset = %v, want 2", page.NextOffset)
+	}
+	request.Offset = *page.NextOffset
+	next, err := h.runner.Diff(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(next.Files) != 1 || next.Files[0].Path != "c.txt" || next.Files[0].Patch == "" || next.NextOffset != nil {
+		t.Fatalf("continuation = %+v, want the final file with its patch", next)
+	}
+}
+
 func plumbingBlob(t *testing.T, gitPath, repositoryPath, content string) string {
 	t.Helper()
 	command := exec.Command(gitPath, "-C", repositoryPath, "hash-object", "-w", "--stdin")
