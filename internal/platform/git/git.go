@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -55,6 +56,9 @@ var allowedServices = map[Service]struct{}{
 	ServiceLsTree:     {},
 	ServiceLog:        {},
 	ServiceForEachRef: {},
+	ServiceDiff:       {},
+	ServiceMergeBase:  {},
+	ServiceRevList:    {},
 }
 
 // ServiceAllowed reports whether a service is in the allowlist.
@@ -136,6 +140,11 @@ type Request struct {
 	// Environment adds variables to the child environment. Only the protocol
 	// variable a transport needs belongs here, never a credential.
 	Environment map[string]string
+	// AlternateObjectDirectories are object directories selected by this
+	// process, used when a comparison spans a repository and its fork. Every
+	// directory must be inside the configured storage root. They are never
+	// accepted from a client request.
+	AlternateObjectDirectories []string
 	// Stdin is the request body for receive-pack, or nil.
 	Stdin io.Reader
 	// Stdout receives the response stream. It is streamed rather than buffered,
@@ -251,6 +260,15 @@ func (r *Runner) Run(ctx context.Context, request Request) (Result, error) {
 			return Result{ExitCode: -1}, err
 		}
 	}
+	for _, alternate := range request.AlternateObjectDirectories {
+		if err := r.checkRepositoryPath(filepath.Dir(alternate)); err != nil {
+			return Result{ExitCode: -1}, fmt.Errorf("invalid alternate object directory: %w", err)
+		}
+		info, err := os.Stat(alternate)
+		if err != nil || !info.IsDir() {
+			return Result{ExitCode: -1}, fmt.Errorf("invalid alternate object directory: %q", alternate)
+		}
+	}
 
 	limits := request.Limits.withDefaults()
 
@@ -303,7 +321,14 @@ func (r *Runner) Run(ctx context.Context, request Request) (Result, error) {
 	// A short grace period covers a child that ignores the kill, so the runner
 	// can never block on a process that refuses to die.
 	command.WaitDelay = 2 * time.Second
-	command.Env = Environment(request.Environment)
+	environment := make(map[string]string, len(request.Environment))
+	for key, value := range request.Environment {
+		environment[key] = value
+	}
+	command.Env = Environment(environment)
+	if len(request.AlternateObjectDirectories) > 0 {
+		command.Env = append(command.Env, "GIT_ALTERNATE_OBJECT_DIRECTORIES="+strings.Join(request.AlternateObjectDirectories, string(os.PathListSeparator)))
+	}
 	command.Stdin = request.Stdin
 
 	stdout := &boundedWriter{target: request.Stdout, limit: limits.MaxCapturedBytes}

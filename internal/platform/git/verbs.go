@@ -38,6 +38,12 @@ var readOnlyServices = map[Service]struct{}{
 	ServiceLog: {},
 	// Lists refs.
 	ServiceForEachRef: {},
+	// Computes a bounded diff between two revisions.
+	ServiceDiff: {},
+	// Finds the common ancestor of two commits.
+	ServiceMergeBase: {},
+	// Counts commits reachable from one revision but not another.
+	ServiceRevList: {},
 }
 
 // The inspection verbs.
@@ -52,6 +58,12 @@ const (
 	ServiceLog Service = "log"
 	// ServiceForEachRef lists refs.
 	ServiceForEachRef Service = "for-each-ref"
+	// ServiceDiff computes a read-only diff.
+	ServiceDiff Service = "diff"
+	// ServiceMergeBase finds a common ancestor.
+	ServiceMergeBase Service = "merge-base"
+	// ServiceRevList walks commits for a bounded count.
+	ServiceRevList Service = "rev-list"
 )
 
 // ReadOnly reports whether a service only reads.
