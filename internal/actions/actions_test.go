@@ -133,3 +133,24 @@ jobs:
 		t.Fatal("unknown dispatch input accepted")
 	}
 }
+
+func TestMatrixCapFailsRunBeforeJobsAreScheduled(t *testing.T) {
+	store := NewMemoryStore()
+	service := NewService(store).WithLimits(workflow.Limits{MaxMatrixJobs: 2})
+	definition := testDefinition(t, `on: push
+jobs:
+  test:
+    runs-on: ubuntu
+    strategy:
+      matrix:
+        os: [linux, windows, macos]
+    steps: [{run: test}]
+`)
+	requests, err := service.Ingest(context.Background(), "repo", []workflow.Definition{definition}, Event{Name: EventPush, ID: "over-cap", RepositoryID: "repo", After: "head"})
+	if err == nil || len(requests) != 1 || requests[0].Status != "failed" {
+		t.Fatal("over-cap run was accepted")
+	}
+	if store.RequestCount() != 1 || store.RunCount() != 1 {
+		t.Fatalf("failed run was discarded: requests=%d runs=%d", store.RequestCount(), store.RunCount())
+	}
+}

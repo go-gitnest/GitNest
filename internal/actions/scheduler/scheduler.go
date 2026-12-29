@@ -9,7 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,12 +23,16 @@ import (
 )
 
 var (
-	ErrStoreNotConfigured = errors.New("actions scheduler store is not configured")
-	ErrJobNotFound        = errors.New("actions job not found")
-	ErrLeaseLost          = errors.New("actions job lease is no longer held")
-	ErrInvalidJob         = errors.New("actions job is invalid")
-	ErrUnknownNeed        = workflow.ErrUnknownNeed
-	ErrJobCycle           = workflow.ErrJobCycle
+	ErrStoreNotConfigured     = errors.New("actions scheduler store is not configured")
+	ErrJobNotFound            = errors.New("actions job not found")
+	ErrLeaseLost              = errors.New("actions job lease is no longer held")
+	ErrInvalidJob             = errors.New("actions job is invalid")
+	ErrUnknownNeed            = workflow.ErrUnknownNeed
+	ErrJobCycle               = workflow.ErrJobCycle
+	ErrMatrixSecret           = workflow.ErrMatrixSecret
+	ErrMatrixInvalid          = workflow.ErrMatrixInvalid
+	ErrMatrixJobLimit         = workflow.ErrMatrixJobLimit
+	ErrMatrixJobLimitExceeded = workflow.ErrMatrixJobLimitExceeded
 )
 
 // State is the durable lifecycle state of a job. The four terminal states are
@@ -208,36 +215,313 @@ func ValidateGraph(jobs map[string]workflow.Job) error {
 	return err
 }
 
-// Expand materializes every node in a run as a queued row. Matrix expansion
-// is a later workstream, so the strategy is retained as a bounded JSON
-// placeholder rather than creating an incomplete second graph here.
+// DefaultMatrixJobLimit is the explicit per-workflow materialization cap. It
+// counts ordinary jobs as well as every matrix combination, so a run either
+// creates its complete planned job set or creates none of it.
+const DefaultMatrixJobLimit = workflow.MaxMatrixJobs
+
+var matrixSecretReference = regexp.MustCompile(`(?i)(^|[^a-z0-9_])secrets\s*(?:\.|\[)`)
+
+// Expand materializes every node in a run as a queued row. Matrix values are
+// expanded here, while the run is being created, rather than when a worker
+// claims a job. This makes the complete planned job set durable and visible.
 func Expand(runID string, definition workflow.Definition) ([]Job, error) {
+	return ExpandWithLimit(runID, definition, DefaultMatrixJobLimit)
+}
+
+// ExpandWithLimit is Expand with an operator- or test-supplied generated-job
+// cap. The error is returned before any rows are handed to a store.
+func ExpandWithLimit(runID string, definition workflow.Definition, maxJobs int) ([]Job, error) {
 	if strings.TrimSpace(runID) == "" {
 		return nil, fmt.Errorf("%w: run ID is required", ErrInvalidJob)
 	}
 	if len(definition.Jobs) == 0 {
 		return nil, fmt.Errorf("%w: workflow has no jobs", ErrInvalidJob)
 	}
+	if maxJobs <= 0 {
+		maxJobs = DefaultMatrixJobLimit
+	}
 	graph, err := BuildGraph(definition.Jobs)
 	if err != nil {
 		return nil, err
 	}
-	jobs := make([]Job, 0, len(graph.order))
+	type expanded struct {
+		key    string
+		matrix map[string]any
+	}
+	variants := make(map[string][]expanded, len(graph.order))
+	total := 0
+	for _, id := range graph.order {
+		values, err := expandMatrix(graph.Jobs[id].Workflow.Strategy.Matrix, maxJobs-total)
+		if err != nil {
+			if errors.Is(err, ErrMatrixJobLimit) {
+				return nil, fmt.Errorf("%w: job %q exceeds the workflow cap of %d jobs", err, id, maxJobs)
+			}
+			return nil, fmt.Errorf("job %q: %w", id, err)
+		}
+		items := make([]expanded, len(values))
+		for index, value := range values {
+			key := id
+			if len(graph.Jobs[id].Workflow.Strategy.Matrix) > 0 {
+				key = id + "[" + strconv.Itoa(index) + "]"
+			}
+			items[index] = expanded{key: key, matrix: value}
+		}
+		variants[id] = items
+		total += len(items)
+	}
+
+	jobs := make([]Job, 0, total)
 	for _, id := range graph.order {
 		node := graph.Jobs[id]
-		matrix := json.RawMessage(`{}`)
-		if len(node.Workflow.Strategy.Matrix) > 0 {
-			encoded, marshalErr := json.Marshal(node.Workflow.Strategy.Matrix)
+		for _, variant := range variants[id] {
+			needs := make([]string, 0)
+			for _, need := range node.Needs {
+				for _, dependency := range variants[need] {
+					needs = append(needs, dependency.key)
+				}
+			}
+			matrix, marshalErr := json.Marshal(variant.matrix)
 			if marshalErr != nil {
 				return nil, fmt.Errorf("%w: matrix for job %q: %v", ErrInvalidJob, id, marshalErr)
 			}
-			matrix = encoded
+			jobs = append(jobs, Job{ID: uuid.NewString(), RunID: runID, JobID: variant.key, Key: variant.key,
+				Name: node.Name, Needs: needs, If: node.If, State: StateQueued,
+				Matrix: matrix, MatrixPayload: append(json.RawMessage(nil), matrix...)})
 		}
-		jobs = append(jobs, Job{ID: uuid.NewString(), RunID: runID, JobID: id, Key: id, Name: node.Name,
-			Needs: append([]string(nil), node.Needs...), If: node.If, State: StateQueued,
-			Matrix: matrix, MatrixPayload: append(json.RawMessage(nil), matrix...)})
 	}
 	return jobs, nil
+}
+
+// ExpandWithCap is a descriptive alias used by run-admission callers.
+func ExpandWithCap(runID string, definition workflow.Definition, maxJobs int) ([]Job, error) {
+	return ExpandWithLimit(runID, definition, maxJobs)
+}
+
+func ExpandWithWorkflowLimits(runID string, definition workflow.Definition, limits workflow.Limits) ([]Job, error) {
+	return ExpandWithLimit(runID, definition, limits.MaxMatrixJobs)
+}
+
+// ExpandMatrix returns the deterministic combinations for one strategy. It is
+// exported so validation and acceptance tests can inspect the same semantics
+// used by run creation.
+func ExpandMatrix(matrix map[string]any) ([]map[string]any, error) {
+	return expandMatrix(matrix, DefaultMatrixJobLimit)
+}
+
+func expandMatrix(matrix map[string]any, limit int) ([]map[string]any, error) {
+	if len(matrix) == 0 {
+		if limit == 0 {
+			return nil, ErrMatrixJobLimit
+		}
+		return []map[string]any{{}}, nil
+	}
+	if err := workflow.ValidateMatrix(matrix); err != nil {
+		return nil, err
+	}
+	if err := rejectSecretMatrixValue(matrix); err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(matrix))
+	baseKeys := make(map[string]bool, len(matrix))
+	for key := range matrix {
+		if key != "include" && key != "exclude" {
+			keys = append(keys, key)
+			baseKeys[key] = true
+		}
+	}
+	sort.Strings(keys)
+	var base []map[string]any
+	excludes := matrixObjects(matrix["exclude"])
+	current := make(map[string]any, len(keys))
+	axes := make([][]any, len(keys))
+	for i, key := range keys {
+		axes[i], _ = matrixList(matrix[key])
+	}
+	// Stop before allocating more than the job cap. Also bound work spent
+	// traversing a product that is mostly filtered out by exclusions.
+	budget := 1 << 20
+	var visit func(int) error
+	visit = func(axis int) error {
+		for _, exclude := range excludes {
+			budget--
+			if budget < 0 {
+				return fmt.Errorf("%w: matrix exclusions are too complex", ErrMatrixInvalid)
+			}
+			if matrixMatches(current, exclude) {
+				return nil
+			}
+		}
+		if axis == len(keys) {
+			if len(base) == limit {
+				return ErrMatrixJobLimit
+			}
+			base = append(base, cloneMap(current))
+			return nil
+		}
+		key := keys[axis]
+		for _, value := range axes[axis] {
+			current[key] = value
+			if err := visit(axis + 1); err != nil {
+				return err
+			}
+		}
+		delete(current, key)
+		return nil
+	}
+	if len(keys) > 0 {
+		if err := visit(0); err != nil {
+			return nil, err
+		}
+	}
+
+	// Standalone includes cannot absorb later include entries.
+	originalCount := len(base)
+
+	for _, item := range matrixObjects(matrix["include"]) {
+		matched := false
+		for _, current := range base[:originalCount] {
+			compatible := true
+			for key, value := range item {
+				if baseKeys[key] {
+					if original, exists := current[key]; exists && !matrixEqual(original, value) {
+						compatible = false
+						break
+					}
+				}
+			}
+			if compatible {
+				for key, value := range item {
+					if !baseKeys[key] {
+						current[key] = value
+					}
+				}
+				matched = true
+			}
+		}
+		if !matched {
+			if len(base) == limit {
+				return nil, ErrMatrixJobLimit
+			}
+			base = append(base, item)
+		}
+	}
+
+	return base, nil
+}
+
+func matrixMatches(combination, pattern map[string]any) bool {
+	for key, value := range pattern {
+		if original, exists := combination[key]; !exists || !matrixEqual(original, value) {
+			return false
+		}
+	}
+	return true
+}
+
+func rejectSecretMatrixValue(value any) error {
+	var walk func(any) error
+	walk = func(current any) error {
+		switch value := current.(type) {
+		case string:
+			if matrixSecretReference.MatchString(value) {
+				return ErrMatrixSecret
+			}
+		case map[string]any:
+			for key, item := range value {
+				if err := walk(key); err != nil {
+					return err
+				}
+				if err := walk(item); err != nil {
+					return err
+				}
+			}
+		case []any:
+			for _, item := range value {
+				if err := walk(item); err != nil {
+					return err
+				}
+			}
+		default:
+			rv := reflect.ValueOf(current)
+			if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array) {
+				for index := 0; index < rv.Len(); index++ {
+					if err := walk(rv.Index(index).Interface()); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return nil
+	}
+	return walk(value)
+}
+
+func matrixList(value any) ([]any, bool) {
+	if value == nil {
+		return nil, false
+	}
+	if list, ok := value.([]any); ok {
+		return append([]any(nil), list...), true
+	}
+	rv := reflect.ValueOf(value)
+	if rv.IsValid() && (rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array) {
+		list := make([]any, rv.Len())
+		for index := range list {
+			list[index] = rv.Index(index).Interface()
+		}
+		return list, true
+	}
+	return nil, false
+}
+
+func matrixObjects(value any) []map[string]any {
+	list, ok := matrixList(value)
+	if !ok {
+		return nil
+	}
+	result := make([]map[string]any, 0, len(list))
+	for _, item := range list {
+		switch object := item.(type) {
+		case map[string]any:
+			result = append(result, cloneMap(object))
+		default:
+			if converted, ok := stringMap(object); ok {
+				result = append(result, converted)
+			}
+		}
+	}
+	return result
+}
+
+func stringMap(value any) (map[string]any, bool) {
+	rv := reflect.ValueOf(value)
+	if !rv.IsValid() || rv.Kind() != reflect.Map || rv.Type().Key().Kind() != reflect.String {
+		return nil, false
+	}
+	result := make(map[string]any, rv.Len())
+	iter := rv.MapRange()
+	for iter.Next() {
+		result[iter.Key().String()] = iter.Value().Interface()
+	}
+	return result, true
+}
+
+func cloneMap(value map[string]any) map[string]any {
+	result := make(map[string]any, len(value))
+	for key, item := range value {
+		result[key] = item
+	}
+	return result
+}
+
+func matrixEqual(left, right any) bool {
+	if reflect.DeepEqual(left, right) {
+		return true
+	}
+	leftJSON, leftErr := json.Marshal(left)
+	rightJSON, rightErr := json.Marshal(right)
+	return leftErr == nil && rightErr == nil && string(leftJSON) == string(rightJSON)
 }
 
 func ExpandRun(runID string, definition workflow.Definition) ([]Job, error) {
