@@ -6,6 +6,17 @@ All notable changes to GitNest are recorded here. The format follows
 
 ## [Unreleased]
 
+Phase 3 (pull requests) is in progress. Implemented as services so far, with
+API and web exposure still to come in W3.19:
+
+- Branch comparison and bounded diff computation with truncation caps.
+- Unified and split diff rendering with large-diff paging and lazy patches.
+- Pull-request lifecycle: create, draft/ready, close/reopen, base change.
+- Reviews, review threads with outdated-comment marking, suggested changes.
+- Required reviewers and dismissal of stale reviews on head change.
+- Merge-commit, squash, and rebase merge methods with per-repository
+  allowed-method settings.
+
 ## [0.1.0] - unreleased
 
 The first release: phases 0–2, a self-hosted forge a team can run for real
