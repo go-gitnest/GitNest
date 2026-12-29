@@ -40,6 +40,7 @@ func readPullRequest(row interface{ Scan(...any) error }) (PullRequest, error) {
 	); err != nil {
 		return PullRequest{}, err
 	}
+	pr.BaseRepositoryID = pr.RepositoryID
 	pr.AuthorID = authorID.String
 	pr.ClosedBy = closedBy.String
 	if closedAt.Valid {
@@ -63,15 +64,11 @@ func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (PullRequ
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	counterRepository := input.NumberRepository
-	if counterRepository == "" {
-		counterRepository = input.RepositoryID
-	}
 	var number int64
 	if err := tx.QueryRowContext(ctx, `
 		UPDATE repositories SET next_issue_number = next_issue_number + 1
 		WHERE id = $1
-		RETURNING next_issue_number - 1`, counterRepository).Scan(&number); err != nil {
+		RETURNING next_issue_number - 1`, input.RepositoryID).Scan(&number); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return PullRequest{}, ErrNotFound
 		}
@@ -103,7 +100,6 @@ func (s *PostgresStore) Create(ctx context.Context, input StoreCreate) (PullRequ
 	if err != nil {
 		return PullRequest{}, fmt.Errorf("read inserted pull request: %w", err)
 	}
-	created.BaseRepositoryID = input.Comparison.BaseRepositoryID
 	if err := recordEvent(ctx, tx, input.Event); err != nil {
 		return PullRequest{}, err
 	}
@@ -126,9 +122,6 @@ func (s *PostgresStore) Get(ctx context.Context, repositoryID string, number int
 	if err != nil {
 		return PullRequest{}, fmt.Errorf("read pull request: %w", err)
 	}
-	// The base repository is the owning repository. Keeping it explicit in the
-	// projection makes comparison edits and callers independent of route names.
-	pr.BaseRepositoryID = repositoryID
 	return pr, nil
 }
 
@@ -174,7 +167,6 @@ func (s *PostgresStore) List(ctx context.Context, query StoreList) (Page, error)
 		if err != nil {
 			return Page{}, fmt.Errorf("read pull request: %w", err)
 		}
-		pr.BaseRepositoryID = query.RepositoryID
 		page.PullRequests = append(page.PullRequests, pr)
 	}
 	if err := rows.Err(); err != nil {
@@ -217,7 +209,13 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (PullRequest,
 	}
 	if err := tx.QueryRowContext(ctx, query, args...).Scan(&id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			if _, getErr := s.Get(ctx, input.RepositoryID, input.Number); errors.Is(getErr, ErrNotFound) {
+			var exists bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+				SELECT 1 FROM pull_requests WHERE repository_id = $1 AND number = $2
+			)`, input.RepositoryID, input.Number).Scan(&exists); err != nil {
+				return PullRequest{}, fmt.Errorf("check for pull request after edit conflict: %w", err)
+			}
+			if !exists {
 				return PullRequest{}, ErrNotFound
 			}
 			return PullRequest{}, ErrConflict
@@ -229,7 +227,6 @@ func (s *PostgresStore) Edit(ctx context.Context, input StoreEdit) (PullRequest,
 	if err != nil {
 		return PullRequest{}, fmt.Errorf("read edited pull request: %w", err)
 	}
-	updated.BaseRepositoryID = input.RepositoryID
 	if err := tx.Commit(); err != nil {
 		return PullRequest{}, fmt.Errorf("commit pull-request edit: %w", err)
 	}
@@ -246,9 +243,9 @@ func (s *PostgresStore) SetState(ctx context.Context, input StoreSetState) (Pull
 	}
 	defer func() { _ = tx.Rollback() }()
 	var id string
-	closedBy := any(nil)
+	var closedBy any
 	if input.State == StateClosed {
-		closedBy = nullableString(input.ActorID)
+		closedBy = input.ActorID
 	}
 	if err := tx.QueryRowContext(ctx, `
 		UPDATE pull_requests
@@ -266,7 +263,6 @@ func (s *PostgresStore) SetState(ctx context.Context, input StoreSetState) (Pull
 	if err != nil {
 		return PullRequest{}, fmt.Errorf("read state-changed pull request: %w", err)
 	}
-	updated.BaseRepositoryID = input.RepositoryID
 	if err := recordEvent(ctx, tx, input.Event); err != nil {
 		return PullRequest{}, err
 	}
@@ -300,7 +296,6 @@ func (s *PostgresStore) SetDraft(ctx context.Context, input StoreSetDraft) (Pull
 	if err != nil {
 		return PullRequest{}, fmt.Errorf("read draft-changed pull request: %w", err)
 	}
-	updated.BaseRepositoryID = input.RepositoryID
 	if err := recordEvent(ctx, tx, input.Event); err != nil {
 		return PullRequest{}, err
 	}

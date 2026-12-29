@@ -2,18 +2,23 @@ package pullrequest_test
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/go-gitnest/GitNest/internal/identity"
+	"github.com/go-gitnest/GitNest/internal/issues"
 	"github.com/go-gitnest/GitNest/internal/platform/postgrestest"
 	"github.com/go-gitnest/GitNest/internal/pullrequest"
 	"github.com/go-gitnest/GitNest/internal/repository"
+	"github.com/google/uuid"
 )
 
 func TestPostgresStoreLifecycleAndSharedNumbering(t *testing.T) {
 	schema := postgrestest.NewSchema(t)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
 	accounts := identity.NewService(identity.NewPostgresStore(schema.Client.DB), identity.Argon2idHasher{})
 	owner, err := accounts.CreateInitialAdmin(ctx, identity.CreateInitialAdminInput{
 		Username: "owner", Email: "owner@example.com", Password: "correct horse battery staple",
@@ -22,34 +27,51 @@ func TestPostgresStoreLifecycleAndSharedNumbering(t *testing.T) {
 		t.Fatal(err)
 	}
 	repositories := repository.NewService(repository.NewPostgresStore(schema.Client.DB))
+	actor := repository.User(owner.ID, false)
 	repo, err := repositories.Create(ctx, repository.CreateInput{
-		Actor: repository.User(owner.ID, false), OwnerID: owner.ID, Name: "pull-requests",
+		Actor: actor, OwnerID: owner.ID, Name: "pull-requests",
 		Visibility: repository.VisibilityPrivate,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	headRepo, err := repositories.Create(ctx, repository.CreateInput{
+		Actor: actor, OwnerID: owner.ID, Name: "pull-request-head", Visibility: repository.VisibilityPrivate,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issueService := issues.NewService(repositories, issues.NewPostgresStore(schema.Client.DB))
+	if _, err := issueService.Create(ctx, issues.CreateInput{
+		Actor: actor, RepositoryID: headRepo.ID, Title: "issue in the head repository",
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	store := pullrequest.NewPostgresStore(schema.Client.DB)
+	prID := uuid.NewString()
 	pr, err := store.Create(ctx, pullrequest.StoreCreate{
-		ID: repo.ID, RepositoryID: repo.ID, AuthorID: owner.ID, Title: "first",
+		ID: prID, RepositoryID: repo.ID, AuthorID: owner.ID, Title: "first",
 		Comparison: pullrequest.Comparison{
-			BaseRepositoryID: repo.ID, HeadRepositoryID: repo.ID, BaseRef: "main", HeadRef: "feature",
+			BaseRepositoryID: repo.ID, HeadRepositoryID: headRepo.ID, BaseRef: "main", HeadRef: "feature",
 			BaseOID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", HeadOID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 			MergeBaseOID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		},
 		Draft: true,
 		Event: audit.Event{
 			Action: audit.ActionPullRequestOpened, ActorID: owner.ID, ActorKind: audit.ActorUser,
-			ScopeType: audit.ScopePullRequest, ScopeID: repo.ID,
-			SubjectType: audit.SubjectPullRequest, SubjectID: repo.ID,
+			ScopeType: audit.ScopePullRequest, ScopeID: prID,
+			SubjectType: audit.SubjectPullRequest, SubjectID: prID,
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pr.Number != 1 || pr.State != pullrequest.StateOpen {
+	if pr.ID != prID || pr.Number != 1 || pr.State != pullrequest.StateOpen || !pr.Draft {
 		t.Fatalf("created pull request = %+v", pr)
+	}
+	if pr.BaseRepositoryID != repo.ID || pr.HeadRepositoryID != headRepo.ID {
+		t.Fatalf("created pull request repositories = %s, %s, want %s, %s", pr.BaseRepositoryID, pr.HeadRepositoryID, repo.ID, headRepo.ID)
 	}
 	var next int64
 	if err := schema.Client.DB.QueryRowContext(ctx, `SELECT next_issue_number FROM repositories WHERE id = $1`, repo.ID).Scan(&next); err != nil {
@@ -58,15 +80,24 @@ func TestPostgresStoreLifecycleAndSharedNumbering(t *testing.T) {
 	if next != 2 {
 		t.Fatalf("shared issue counter = %d, want 2", next)
 	}
+	issue, err := issueService.Create(ctx, issues.CreateInput{
+		Actor: actor, RepositoryID: repo.ID, Title: "next issue",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if issue.Number != 2 {
+		t.Fatalf("issue number = %d, want 2 after pull request #1", issue.Number)
+	}
 	found, err := store.Get(ctx, repo.ID, pr.Number)
-	if err != nil || found.ID != pr.ID {
+	if err != nil || found.ID != pr.ID || !found.Draft {
 		t.Fatalf("Get = %+v, %v", found, err)
 	}
 	ready, err := store.SetDraft(ctx, pullrequest.StoreSetDraft{
-		RepositoryID: repo.ID, Number: pr.Number, Draft: false, Expect: false,
+		RepositoryID: repo.ID, Number: pr.Number, Draft: false, Expect: true,
 		Event: audit.Event{
 			Action: audit.ActionPullRequestReadyForReview, ActorID: owner.ID, ActorKind: audit.ActorUser,
-			ScopeType: audit.ScopePullRequest, ScopeID: repo.ID, SubjectType: audit.SubjectPullRequest, SubjectID: repo.ID,
+			ScopeType: audit.ScopePullRequest, ScopeID: prID, SubjectType: audit.SubjectPullRequest, SubjectID: prID,
 		},
 	})
 	if err != nil || ready.Draft {
@@ -77,18 +108,69 @@ func TestPostgresStoreLifecycleAndSharedNumbering(t *testing.T) {
 		ActorID: owner.ID,
 		Event: audit.Event{
 			Action: audit.ActionPullRequestClosed, ActorID: owner.ID, ActorKind: audit.ActorUser,
-			ScopeType: audit.ScopePullRequest, ScopeID: repo.ID, SubjectType: audit.SubjectPullRequest, SubjectID: repo.ID,
+			ScopeType: audit.ScopePullRequest, ScopeID: prID, SubjectType: audit.SubjectPullRequest, SubjectID: prID,
 		},
 	})
-	if err != nil || closed.State != pullrequest.StateClosed {
+	if err != nil || closed.State != pullrequest.StateClosed || closed.ClosedAt == nil || closed.ClosedBy != owner.ID {
 		t.Fatalf("closed = %+v, %v", closed, err)
 	}
 	page, err := store.List(ctx, pullrequest.StoreList{RepositoryID: repo.ID, State: pullrequest.StateClosed, AuthorID: owner.ID})
-	if err != nil || len(page.PullRequests) != 1 {
+	if err != nil || len(page.PullRequests) != 1 || page.PullRequests[0].ID != pr.ID {
 		t.Fatalf("list = %+v, %v", page, err)
 	}
 	events, err := store.Timeline(ctx, pr.ID)
-	if err != nil || len(events) != 3 {
+	wantActions := []string{audit.ActionPullRequestOpened, audit.ActionPullRequestReadyForReview, audit.ActionPullRequestClosed}
+	if err != nil || len(events) != len(wantActions) {
 		t.Fatalf("timeline = %+v, %v", events, err)
 	}
+	for i, want := range wantActions {
+		if events[i].Action != want || events[i].ActorID != owner.ID {
+			t.Errorf("timeline event %d = %+v, want action %q by %s", i, events[i], want, owner.ID)
+		}
+	}
+
+	t.Run("stale edit with one connection", func(t *testing.T) {
+		schema.Client.DB.SetMaxOpenConns(1)
+		editCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		_, err := store.Edit(editCtx, pullrequest.StoreEdit{
+			RepositoryID: repo.ID, Number: pr.Number, ExpectedVersion: pr.Version, Title: "stale edit",
+		})
+		if editCtx.Err() != nil {
+			t.Fatalf("stale edit waited for the connection until %v", editCtx.Err())
+		}
+		if !errors.Is(err, pullrequest.ErrConflict) {
+			t.Fatalf("stale edit = %v, want version conflict", err)
+		}
+	})
+
+	t.Run("deleted closing account", func(t *testing.T) {
+		reopened, err := store.SetState(ctx, pullrequest.StoreSetState{
+			RepositoryID: repo.ID, Number: pr.Number, State: pullrequest.StateOpen, Expect: pullrequest.StateClosed,
+		})
+		if err != nil || reopened.State != pullrequest.StateOpen || reopened.ClosedAt != nil || reopened.ClosedBy != "" {
+			t.Fatalf("reopened = %+v, %v", reopened, err)
+		}
+		// Isolate the closing account's foreign key from other references to the account.
+		closerID := uuid.NewString()
+		if _, err := schema.Client.DB.ExecContext(ctx, `
+			INSERT INTO users (id, username, username_folded, email, password_hash)
+			VALUES ($1, 'closer', 'closer', 'closer@example.com', 'placeholder')`, closerID); err != nil {
+			t.Fatal(err)
+		}
+		closed, err := store.SetState(ctx, pullrequest.StoreSetState{
+			RepositoryID: repo.ID, Number: pr.Number, State: pullrequest.StateClosed, Expect: pullrequest.StateOpen,
+			ActorID: closerID,
+		})
+		if err != nil || closed.ClosedBy != closerID || closed.ClosedAt == nil {
+			t.Fatalf("closed by second account = %+v, %v", closed, err)
+		}
+		if _, err := schema.Client.DB.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, closerID); err != nil {
+			t.Fatalf("delete closing account: %v", err)
+		}
+		found, err := store.Get(ctx, repo.ID, pr.Number)
+		if err != nil || found.State != pullrequest.StateClosed || found.ClosedBy != "" || found.ClosedAt == nil || !found.ClosedAt.Equal(*closed.ClosedAt) {
+			t.Fatalf("pull request after closing account deletion = %+v, %v", found, err)
+		}
+	})
 }

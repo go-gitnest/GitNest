@@ -112,15 +112,14 @@ type PullRequestStore = LifecycleStore
 
 // StoreCreate is the fully resolved create request passed to storage.
 type StoreCreate struct {
-	ID               string
-	RepositoryID     string
-	NumberRepository string
-	AuthorID         string
-	Title            string
-	Body             string
-	Comparison       Comparison
-	Draft            bool
-	Event            audit.Event
+	ID           string
+	RepositoryID string
+	AuthorID     string
+	Title        string
+	Body         string
+	Comparison   Comparison
+	Draft        bool
+	Event        audit.Event
 }
 
 // StoreEdit carries the complete new projection. Comparison is nil for a
@@ -296,7 +295,7 @@ func (s *LifecycleService) Create(ctx context.Context, input CreateInput) (PullR
 		"repository_id": baseID,
 	}
 	return s.store.Create(ctx, StoreCreate{
-		ID: id, RepositoryID: baseID, NumberRepository: baseID, AuthorID: input.Actor.UserID,
+		ID: id, RepositoryID: baseID, AuthorID: input.Actor.UserID,
 		Title: title, Body: input.Body, Comparison: comparison, Draft: input.Draft, Event: event,
 	})
 }
