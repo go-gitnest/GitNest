@@ -266,7 +266,7 @@ describe('the theme picker', () => {
     render(<App boot={boot({ account: 'alice' })} />)
 
     const picker = screen.getByLabelText('Theme')
-    expect(picker).toHaveValue('github')
+    expect(picker).toHaveValue('system')
 
     await user.selectOptions(picker, 'github-dark')
 

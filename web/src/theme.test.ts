@@ -13,10 +13,10 @@ beforeEach(() => {
 })
 
 describe('the theme choice', () => {
-  it('defaults to the GitHub theme when nothing is stored', () => {
+  it('defaults to following the system when nothing is stored', () => {
     expect(readStoredTheme()).toBe(DEFAULT_THEME)
-    expect(initTheme()).toBe('github')
-    expect(document.documentElement.dataset.theme).toBe('github')
+    expect(initTheme()).toBe('system')
+    expect(document.documentElement.dataset.theme).toBe('system')
   })
 
   it('applies a chosen theme and persists it', () => {

@@ -13,12 +13,13 @@
 // leave the page unstyled.
 
 /** The themes a reader can choose. `system` follows the operating system. */
-export const THEMES = ['github', 'github-dark', 'system'] as const
+export const THEMES = ['system', 'github', 'github-dark'] as const
 
 export type ThemeName = (typeof THEMES)[number]
 
-/** The theme applied when the reader has not chosen one. */
-export const DEFAULT_THEME: ThemeName = 'github'
+/** The theme applied when the reader has not chosen one: follow the system,
+ * which resolves to the GitHub light or dark palette. */
+export const DEFAULT_THEME: ThemeName = 'system'
 
 /** The localStorage key the choice is kept under. */
 export const THEME_STORAGE_KEY = 'gitnest-theme'
