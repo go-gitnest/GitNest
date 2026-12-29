@@ -69,6 +69,42 @@ func readAllowedMergeMethods(row *sql.Row) (AllowedMergeMethods, error) {
 	return methods, nil
 }
 
+func (s *PostgresStore) LoadMergeabilitySnapshot(ctx context.Context, repositoryID string, number int64) (MergeabilitySnapshot, error) {
+	if s == nil || s.db == nil {
+		return MergeabilitySnapshot{}, errMergeStore
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return MergeabilitySnapshot{}, fmt.Errorf("begin mergeability evaluation: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	pullRequestID, reviews, err := loadReviewRequirementSnapshot(ctx, tx, repositoryID, number)
+	if err != nil {
+		return MergeabilitySnapshot{}, err
+	}
+	snapshot, err := loadMergeabilityChecks(ctx, tx, pullRequestID, reviews)
+	if err != nil {
+		return MergeabilitySnapshot{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return MergeabilitySnapshot{}, fmt.Errorf("finish mergeability evaluation: %w", err)
+	}
+	return snapshot, nil
+}
+
+func loadMergeabilityChecks(ctx context.Context, tx *sql.Tx, pullRequestID string, reviews ReviewRequirementSnapshot) (MergeabilitySnapshot, error) {
+	names, err := listRequiredCheckNames(ctx, tx, pullRequestID)
+	if err != nil {
+		return MergeabilitySnapshot{}, err
+	}
+	runs, err := listCheckRuns(ctx, tx, pullRequestID, reviews.HeadOID)
+	if err != nil {
+		return MergeabilitySnapshot{}, err
+	}
+	return MergeabilitySnapshot{Reviews: reviews, RequiredCheckNames: names, CheckRuns: runs}, nil
+}
+
 func (s *PostgresStore) PrepareMerge(ctx context.Context, pr PullRequest, attempt MergeAttempt) error {
 	if s == nil || s.db == nil {
 		return errMergeStore
@@ -124,8 +160,8 @@ func (s *PostgresStore) CompleteMerge(ctx context.Context, repositoryID string, 
 			return PullRequest{}, err
 		}
 	}
-	// Lifecycle writes and review submissions take conflicting locks on
-	// this row. Reconciliation takes the same lock as publication.
+	// Lifecycle writes, reviews, and check submissions take conflicting
+	// locks on this row. Reconciliation takes the same lock as publication.
 	pr, err := lockPullRequestForMerge(ctx, tx, repositoryID, number)
 	if err != nil {
 		return PullRequest{}, err
@@ -166,17 +202,20 @@ func (s *PostgresStore) completePendingMerge(ctx context.Context, tx *sql.Tx, pr
 		// Journals written before W3.13 describe a merge commit.
 		attempt.Method = MergeMethodCommit
 	}
-	var snapshot ReviewRequirementSnapshot
+	var snapshot MergeabilitySnapshot
 	var access AccessService
 	var methods AllowedMergeMethods
 	if attemptID != "" {
 		if attempt.ID != attemptID {
 			return PullRequest{}, ErrConflict
 		}
-		var err error
-		snapshot, err = loadReviewSnapshot(ctx, tx, pr.RepositoryID, pr.ID, ReviewRequirementSnapshot{
+		reviews, err := loadReviewSnapshot(ctx, tx, pr.RepositoryID, pr.ID, ReviewRequirementSnapshot{
 			AuthorID: pr.AuthorID, HeadOID: pr.ResolvedHeadOID,
 		})
+		if err != nil {
+			return PullRequest{}, err
+		}
+		snapshot, err = loadMergeabilityChecks(ctx, tx, pr.ID, reviews)
 		if err != nil {
 			return PullRequest{}, err
 		}

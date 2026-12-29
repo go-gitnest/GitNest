@@ -13,6 +13,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/labels"
 	"github.com/go-gitnest/GitNest/internal/milestones"
 	"github.com/go-gitnest/GitNest/internal/organizations"
+	"github.com/go-gitnest/GitNest/internal/pullrequest"
 	"github.com/go-gitnest/GitNest/internal/reactions"
 	"github.com/go-gitnest/GitNest/internal/repository"
 	"github.com/go-gitnest/GitNest/internal/tasks"
@@ -184,6 +185,18 @@ func statusFor(err error) (int, string) {
 		return http.StatusUnprocessableEntity, err.Error()
 	case errors.Is(err, repository.ErrTemplateUnavailable), errors.Is(err, repository.ErrTransferUnavailable):
 		return http.StatusServiceUnavailable, "the repository operation is unavailable"
+	case errors.Is(err, pullrequest.ErrNotFound):
+		return http.StatusNotFound, "not found"
+	case errors.Is(err, pullrequest.ErrAnonymousCheckSubmitter):
+		return http.StatusUnauthorized, err.Error()
+	case errors.Is(err, pullrequest.ErrForbidden):
+		return http.StatusForbidden, err.Error()
+	case errors.Is(err, pullrequest.ErrHeadRefMoved):
+		return http.StatusConflict, err.Error()
+	case errors.Is(err, pullrequest.ErrInvalidCheckName), errors.Is(err, pullrequest.ErrInvalidCheckHead),
+		errors.Is(err, pullrequest.ErrInvalidCheckStatus), errors.Is(err, pullrequest.ErrInvalidCheckConclusion),
+		errors.Is(err, pullrequest.ErrInvalidCheckDetailsURL):
+		return http.StatusUnprocessableEntity, err.Error()
 
 	// The issue domain. The mapping lives here with the rest so there is one place that turns a
 	// domain error into a status, rather than one per handler.

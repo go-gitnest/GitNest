@@ -29,6 +29,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/platform/postgres"
 	"github.com/go-gitnest/GitNest/internal/platform/storage"
 	"github.com/go-gitnest/GitNest/internal/platform/systemd"
+	"github.com/go-gitnest/GitNest/internal/pullrequest"
 	"github.com/go-gitnest/GitNest/internal/reactions"
 	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
@@ -136,6 +137,7 @@ func (a *App) Run(ctx context.Context) error {
 		return fmt.Errorf("prepare the repository content reader: %w", err)
 	}
 	api.RegisterRepositories(mux, accounts, owners, repositories, content)
+	api.RegisterCheckRuns(mux, accounts, owners, repositories, pullrequest.NewLifecycleService(repositories, pullrequest.NewPostgresStore(db.DB), nil))
 	api.RegisterSettings(mux, accounts, owners, repositories)
 	api.RegisterTransfers(mux, accounts, owners, repositories)
 	api.RegisterOrganizations(mux, accounts, owners, organizationService, repositories)

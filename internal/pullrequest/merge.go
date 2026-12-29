@@ -62,14 +62,14 @@ type MergeStore interface {
 	Get(context.Context, string, int64) (PullRequest, error)
 	GetAllowedMergeMethods(context.Context, string) (AllowedMergeMethods, error)
 	SetAllowedMergeMethods(context.Context, StoreSetAllowedMergeMethods) (AllowedMergeMethods, error)
-	LoadReviewRequirementSnapshot(context.Context, string, int64) (ReviewRequirementSnapshot, error)
+	LoadMergeabilitySnapshot(context.Context, string, int64) (MergeabilitySnapshot, error)
 	PrepareMerge(ctx context.Context, pr PullRequest, attempt MergeAttempt) error
 	CompleteMerge(ctx context.Context, repositoryID string, number int64, attemptID string, publish MergePublication) (PullRequest, error)
 }
 
 // MergePublication uses the store's transaction-bound access service when
 // supplied, so the final permission check shares the publication transaction.
-type MergePublication func(AccessService, PullRequest, MergeAttempt, ReviewRequirementSnapshot, AllowedMergeMethods) (bool, error)
+type MergePublication func(AccessService, PullRequest, MergeAttempt, MergeabilitySnapshot, AllowedMergeMethods) (bool, error)
 
 type MergeRunner interface {
 	Runner
@@ -153,11 +153,11 @@ func (s *MergeService) Merge(ctx context.Context, input MergeInput) (PullRequest
 	if pr.ResolvedBaseOID == pr.ResolvedHeadOID {
 		return PullRequest{}, ErrIdenticalMergeTips
 	}
-	snapshot, err := s.store.LoadReviewRequirementSnapshot(ctx, base.ID, pr.Number)
+	snapshot, err := s.store.LoadMergeabilitySnapshot(ctx, base.ID, pr.Number)
 	if err != nil {
 		return PullRequest{}, err
 	}
-	if err := checkMergeReviews(pr, snapshot); err != nil {
+	if err := checkMergeRequirements(pr, snapshot); err != nil {
 		return PullRequest{}, err
 	}
 	mergedAt := time.Now().UTC().Truncate(time.Second)
@@ -198,7 +198,7 @@ func (s *MergeService) Merge(ctx context.Context, input MergeInput) (PullRequest
 
 	var refusal error
 	updated, err := s.store.CompleteMerge(ctx, base.ID, pr.Number, attempt.ID,
-		func(access AccessService, locked PullRequest, pending MergeAttempt, snapshot ReviewRequirementSnapshot, methods AllowedMergeMethods) (bool, error) {
+		func(access AccessService, locked PullRequest, pending MergeAttempt, snapshot MergeabilitySnapshot, methods AllowedMergeMethods) (bool, error) {
 			if access == nil {
 				access = s.access
 			}
@@ -214,7 +214,7 @@ func (s *MergeService) Merge(ctx context.Context, input MergeInput) (PullRequest
 				refusal = err
 				return false, nil
 			}
-			if err := checkMergeReviews(locked, snapshot); err != nil {
+			if err := checkMergeRequirements(locked, snapshot); err != nil {
 				refusal = err
 				return false, nil
 			}
@@ -271,7 +271,7 @@ func (s *MergeService) ReconcileMerge(ctx context.Context, input GetInput) (Pull
 		return PullRequest{}, err
 	}
 	return s.store.CompleteMerge(ctx, base.ID, input.Number, "",
-		func(_ AccessService, pr PullRequest, attempt MergeAttempt, _ ReviewRequirementSnapshot, _ AllowedMergeMethods) (bool, error) {
+		func(_ AccessService, pr PullRequest, attempt MergeAttempt, _ MergeabilitySnapshot, _ AllowedMergeMethods) (bool, error) {
 			branch, err := branchName(pr.BaseRef, "")
 			if err != nil {
 				return false, err
@@ -314,13 +314,18 @@ func verifyMergeBranch(ctx context.Context, runner Runner, path, branch, expecte
 	return err
 }
 
-func checkMergeReviews(pr PullRequest, snapshot ReviewRequirementSnapshot) error {
-	if snapshot.HeadOID != pr.ResolvedHeadOID {
+func checkMergeRequirements(pr PullRequest, snapshot MergeabilitySnapshot) error {
+	if snapshot.Reviews.HeadOID != pr.ResolvedHeadOID {
 		return ErrHeadRefMoved
 	}
-	result := evaluateReviewRequirement(snapshot)
-	if !result.Satisfied {
-		return &UnsatisfiedReviewRequirementError{Evaluation: result}
+	// The Git merge methods test conflicts while building the candidate. A
+	// successful candidate has passed that gate for these exact refs.
+	result := EvaluateMergeability(snapshot, false)
+	if len(result.BlockedChecks) != 0 {
+		return &UnsatisfiedCheckRequirementsError{Evaluation: result}
+	}
+	if !result.Reviews.Satisfied {
+		return &UnsatisfiedReviewRequirementError{Evaluation: result.Reviews}
 	}
 	return nil
 }

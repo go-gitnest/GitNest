@@ -241,6 +241,40 @@ func TestMergeReviewRequirement(t *testing.T) {
 	}
 }
 
+func TestMergeCheckRequirements(t *testing.T) {
+	for _, name := range []string{"stale passing check", "check fails before publication"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newMergeFixture(t, false, false)
+			f.store.requiredChecks = []string{"build"}
+			passing := CheckRun{Name: "build", HeadOID: f.git.head, Status: CheckStatusCompleted, Conclusion: CheckConclusionSuccess}
+			want := BlockedCheck{Name: "build", Reason: CheckMissing}
+			if name == "stale passing check" {
+				stale := passing
+				stale.HeadOID = f.git.common
+				f.store.checkRuns = []CheckRun{stale}
+			} else {
+				f.store.checkRuns = []CheckRun{passing}
+				f.store.afterPrepare = func() { f.store.checkRuns[0].Conclusion = CheckConclusionFailure }
+				want.Reason, want.Conclusion = CheckFailed, CheckConclusionFailure
+			}
+			_, err := f.service.Merge(ctx, f.input)
+			var refusal *UnsatisfiedCheckRequirementsError
+			if !errors.Is(err, ErrCheckRequirementsUnmet) || !errors.As(err, &refusal) ||
+				!slices.Equal(refusal.Evaluation.BlockedChecks, []BlockedCheck{want}) || !strings.Contains(err.Error(), "build") {
+				t.Fatalf("merge = %v, evaluation = %+v, want %+v", err, refusal, want)
+			}
+			f.assertUnpublished(t, f.git.base)
+
+			f.store.afterPrepare = nil
+			f.store.checkRuns = []CheckRun{passing}
+			if merged, err := f.service.Merge(ctx, f.input); err != nil || merged.State != StateMerged {
+				t.Fatalf("merge with current passing check = %+v, %v", merged, err)
+			}
+		})
+	}
+}
+
 func TestMergeRechecksWriteAccess(t *testing.T) {
 	f := newMergeFixture(t, false, false)
 	f.store.afterPrepare = func() { f.access.levels[mergeTestRepoID] = repository.LevelRead }
@@ -481,6 +515,8 @@ type mergeTestStore struct {
 	pr               PullRequest
 	attempt          MergeAttempt
 	requirement      ReviewRequirement
+	requiredChecks   []string
+	checkRuns        []CheckRun
 	methods          AllowedMergeMethods
 	afterPrepare     func()
 	failAfterPublish bool
@@ -504,11 +540,14 @@ func (s *mergeTestStore) Get(_ context.Context, repositoryID string, number int6
 	return s.pr, nil
 }
 
-func (s *mergeTestStore) snapshot() ReviewRequirementSnapshot {
-	return ReviewRequirementSnapshot{HeadOID: s.pr.ResolvedHeadOID, AuthorID: s.pr.AuthorID, Requirement: s.requirement}
+func (s *mergeTestStore) snapshot() MergeabilitySnapshot {
+	return MergeabilitySnapshot{
+		Reviews:            ReviewRequirementSnapshot{HeadOID: s.pr.ResolvedHeadOID, AuthorID: s.pr.AuthorID, Requirement: s.requirement},
+		RequiredCheckNames: s.requiredChecks, CheckRuns: s.checkRuns,
+	}
 }
 
-func (s *mergeTestStore) LoadReviewRequirementSnapshot(context.Context, string, int64) (ReviewRequirementSnapshot, error) {
+func (s *mergeTestStore) LoadMergeabilitySnapshot(context.Context, string, int64) (MergeabilitySnapshot, error) {
 	return s.snapshot(), nil
 }
 

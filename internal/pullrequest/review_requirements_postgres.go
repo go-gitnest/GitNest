@@ -116,19 +116,7 @@ func (s *PostgresStore) LoadReviewRequirementSnapshot(ctx context.Context, repos
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var snapshot ReviewRequirementSnapshot
-	var pullRequestID string
-	err = tx.QueryRowContext(ctx, `
-		SELECT id, COALESCE(author_id::text, ''), resolved_head_oid FROM pull_requests
-		WHERE repository_id = $1 AND number = $2`, repositoryID, number).
-		Scan(&pullRequestID, &snapshot.AuthorID, &snapshot.HeadOID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ReviewRequirementSnapshot{}, ErrNotFound
-	}
-	if err != nil {
-		return ReviewRequirementSnapshot{}, fmt.Errorf("read pull request for review requirement evaluation: %w", err)
-	}
-	snapshot, err = loadReviewSnapshot(ctx, tx, repositoryID, pullRequestID, snapshot)
+	_, snapshot, err := loadReviewRequirementSnapshot(ctx, tx, repositoryID, number)
 	if err != nil {
 		return ReviewRequirementSnapshot{}, err
 	}
@@ -136,6 +124,23 @@ func (s *PostgresStore) LoadReviewRequirementSnapshot(ctx context.Context, repos
 		return ReviewRequirementSnapshot{}, fmt.Errorf("finish review requirement evaluation: %w", err)
 	}
 	return snapshot, nil
+}
+
+func loadReviewRequirementSnapshot(ctx context.Context, tx *sql.Tx, repositoryID string, number int64) (string, ReviewRequirementSnapshot, error) {
+	var snapshot ReviewRequirementSnapshot
+	var pullRequestID string
+	err := tx.QueryRowContext(ctx, `
+		SELECT id, COALESCE(author_id::text, ''), resolved_head_oid FROM pull_requests
+		WHERE repository_id = $1 AND number = $2`, repositoryID, number).
+		Scan(&pullRequestID, &snapshot.AuthorID, &snapshot.HeadOID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ReviewRequirementSnapshot{}, ErrNotFound
+	}
+	if err != nil {
+		return "", ReviewRequirementSnapshot{}, fmt.Errorf("read pull request for review requirement evaluation: %w", err)
+	}
+	snapshot, err = loadReviewSnapshot(ctx, tx, repositoryID, pullRequestID, snapshot)
+	return pullRequestID, snapshot, err
 }
 
 func loadReviewSnapshot(ctx context.Context, tx *sql.Tx, repositoryID, pullRequestID string, snapshot ReviewRequirementSnapshot) (ReviewRequirementSnapshot, error) {

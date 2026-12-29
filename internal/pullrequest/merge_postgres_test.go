@@ -197,7 +197,7 @@ type interruptedMergeStore struct {
 
 func (s interruptedMergeStore) CompleteMerge(ctx context.Context, repositoryID string, number int64, attemptID string, publish MergePublication) (PullRequest, error) {
 	return s.PostgresStore.CompleteMerge(ctx, repositoryID, number, attemptID,
-		func(access AccessService, pr PullRequest, attempt MergeAttempt, snapshot ReviewRequirementSnapshot, methods AllowedMergeMethods) (bool, error) {
+		func(access AccessService, pr PullRequest, attempt MergeAttempt, snapshot MergeabilitySnapshot, methods AllowedMergeMethods) (bool, error) {
 			applied, err := publish(access, pr, attempt, snapshot, methods)
 			if applied && err == nil {
 				return false, errors.New("interrupted after publishing merge")
