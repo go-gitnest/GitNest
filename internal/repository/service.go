@@ -321,7 +321,112 @@ func (s *Service) decide(ctx context.Context, viewer Principal, found Repository
 //     callers;
 //  5. anything else is no access.
 func (s *Service) levelFor(ctx context.Context, viewer Principal, found Repository) (Level, error) {
-	return s.levelForSeen(ctx, viewer, found, map[string]bool{})
+	level, err := s.levelForSeen(ctx, viewer, found, map[string]bool{})
+	if err != nil {
+		return LevelNone, err
+	}
+	return restrictCredentialLevel(viewer, found, level), nil
+}
+
+// restrictCredentialLevel composes a token grant with the account's ordinary
+// repository access. A credential can reduce a user's level, never increase it.
+// Keeping this in the repository service makes the same decision apply to REST,
+// Git HTTP, and any later transport.
+func restrictCredentialLevel(viewer Principal, found Repository, level Level) Level {
+	if viewer.TokenAuthorization == nil || level == LevelNone {
+		return level
+	}
+	authorization := viewer.TokenAuthorization
+	switch authorization.Kind {
+	case CredentialClassicToken:
+		if tokenHasScope(authorization.Scopes, "repo") {
+			return level
+		}
+		// Public repository reads remain public. A classic token without
+		// repo cannot write through this principal, while public read access
+		// does not require a broader credential scope.
+		if found.Visibility == VisibilityPublic && level >= LevelRead {
+			if level > LevelRead {
+				return LevelRead
+			}
+			return level
+		}
+		return LevelNone
+	case CredentialFineGrainedToken:
+		if !fineGrainedSelectorMatches(viewer, found) {
+			return LevelNone
+		}
+		grant := LevelNone
+		for _, permission := range authorization.Permissions {
+			if permission.Resource != "contents" && permission.Resource != "repository" && permission.Resource != "code" {
+				continue
+			}
+			if permission.RepositoryID != "" && permission.RepositoryID != found.ID {
+				continue
+			}
+			if permission.OwnerID != "" && permission.OwnerID != found.OwnerID && permission.OwnerID != found.OrganizationID {
+				continue
+			}
+			candidate := tokenPermissionLevel(permission.Level)
+			if candidate > grant {
+				grant = candidate
+			}
+		}
+		if grant == LevelNone {
+			return LevelNone
+		}
+		if level > grant {
+			return grant
+		}
+		return level
+	default:
+		return LevelNone
+	}
+}
+
+func tokenHasScope(scopes []string, wanted string) bool {
+	for _, scope := range scopes {
+		if scope == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+func fineGrainedSelectorMatches(viewer Principal, found Repository) bool {
+	if viewer.TokenAuthorization == nil {
+		return false
+	}
+	authorization := viewer.TokenAuthorization
+	switch authorization.Selector {
+	case "all_user_repositories":
+		return found.OrganizationID == "" && found.OwnerID == viewer.UserID
+	case "selected_repositories":
+		for _, permission := range authorization.Permissions {
+			if permission.RepositoryID == found.ID {
+				return true
+			}
+		}
+		return false
+	case "owner":
+		return authorization.SelectorOwnerID != "" &&
+			(found.OwnerID == authorization.SelectorOwnerID || found.OrganizationID == authorization.SelectorOwnerID)
+	default:
+		return false
+	}
+}
+
+func tokenPermissionLevel(level string) Level {
+	switch level {
+	case "admin":
+		return LevelAdmin
+	case "write":
+		return LevelWrite
+	case "read":
+		return LevelRead
+	default:
+		return LevelNone
+	}
 }
 
 func (s *Service) levelForSeen(ctx context.Context, viewer Principal, found Repository, seen map[string]bool) (Level, error) {

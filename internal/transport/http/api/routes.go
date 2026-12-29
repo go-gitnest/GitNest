@@ -14,6 +14,9 @@ type RouteDescriptor struct {
 // listed here until their domain services exist.
 var VersionedRouteTable = []RouteDescriptor{
 	{Method: "GET", Path: "/api/v1/user", Resource: "user"},
+	{Method: "POST", Path: "/api/v1/user/tokens", Resource: "access_token_metadata"},
+	{Method: "GET", Path: "/api/v1/user/tokens", Resource: "access_token_metadata"},
+	{Method: "DELETE", Path: "/api/v1/user/tokens/{token}", Resource: "access_token_metadata"},
 	{Method: "GET", Path: "/api/v1/orgs/{org}", Resource: "organization"},
 	{Method: "GET", Path: "/api/v1/orgs/{org}/teams", Resource: "team"},
 	{Method: "GET", Path: "/api/v1/repos/{owner}/{repo}", Resource: "repository"},

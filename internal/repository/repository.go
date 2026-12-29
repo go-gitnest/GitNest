@@ -82,6 +82,36 @@ const (
 	KindUser PrincipalKind = "user"
 )
 
+// CredentialKind identifies a credential restriction carried by a principal.
+// A session has no restriction. Token restrictions are evaluated here, inside
+// the repository service, so every transport shares the decision.
+type CredentialKind string
+
+const (
+	CredentialClassicToken     CredentialKind = "classic"
+	CredentialFineGrainedToken CredentialKind = "fine_grained"
+)
+
+// TokenRepositoryPermission is the repository-facing projection of a
+// fine-grained token permission. It contains no secret material.
+type TokenRepositoryPermission struct {
+	Resource     string
+	Level        string
+	RepositoryID string
+	OwnerID      string
+}
+
+// TokenAuthorization is a pointer-carried snapshot of a token's non-secret
+// restrictions. Keeping the snapshot behind a pointer preserves the value
+// semantics of Principal for callers and tests.
+type TokenAuthorization struct {
+	Kind            CredentialKind
+	Scopes          []string
+	Selector        string
+	SelectorOwnerID string
+	Permissions     []TokenRepositoryPermission
+}
+
 // Principal is who is asking.
 //
 // It carries identity only. It deliberately does not carry a role, a scope, or
@@ -97,7 +127,8 @@ type Principal struct {
 	// visibility, quarantine), so they resolve to at least admin on every
 	// repository. They are not the owner, so an ownership-only operation still
 	// refuses them.
-	IsInstanceAdmin bool
+	IsInstanceAdmin    bool
+	TokenAuthorization *TokenAuthorization
 }
 
 // Anonymous is the principal of a caller with no credential.
@@ -108,6 +139,20 @@ func Anonymous() Principal {
 // User returns the principal of an authenticated account.
 func User(id string, isInstanceAdmin bool) Principal {
 	return Principal{Kind: KindUser, UserID: id, IsInstanceAdmin: isInstanceAdmin}
+}
+
+// TokenUser returns an account principal carrying a token's non-secret
+// restrictions. The repository service remains the only place that evaluates
+// them.
+func TokenUser(id string, isInstanceAdmin bool, kind CredentialKind, scopes []string, selector, selectorOwnerID string, permissions []TokenRepositoryPermission) Principal {
+	return Principal{
+		Kind: KindUser, UserID: id, IsInstanceAdmin: isInstanceAdmin,
+		TokenAuthorization: &TokenAuthorization{
+			Kind: kind, Scopes: append([]string(nil), scopes...),
+			Selector: selector, SelectorOwnerID: selectorOwnerID,
+			Permissions: append([]TokenRepositoryPermission(nil), permissions...),
+		},
+	}
 }
 
 // IsAnonymous reports whether the principal has no credential.

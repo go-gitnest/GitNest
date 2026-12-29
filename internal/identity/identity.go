@@ -30,7 +30,12 @@ type User struct {
 	// IsOrganization marks the owner-segment view returned by the composite
 	// owner resolver. Organization identities are never login principals.
 	IsOrganization bool
-	CreatedAt      time.Time
+	// TokenCredential carries non-secret restrictions when this user was
+	// resolved from a personal access token. Sessions and ordinary account
+	// lookups leave it nil. Transports project it into the shared repository
+	// principal instead of deciding permissions themselves.
+	TokenCredential *TokenCredential `json:"-"`
+	CreatedAt       time.Time
 }
 
 // Session describes a signed-in browser session. The raw token and the CSRF
@@ -71,9 +76,20 @@ var (
 	// ErrNotAdmin reports an action that requires administrator rights.
 	ErrNotAdmin = errors.New("administrator rights are required")
 	// ErrInvalidToken reports a session or invitation token that is unknown,
-	// malformed, expired, revoked, or already used. The cases are not
-	// distinguished, so a caller cannot learn anything from the difference.
+	// malformed, expired, revoked, or already used, plus an unknown or revoked
+	// personal access token. PAT expiry has its own machine-readable error so an
+	// API client can renew it.
 	ErrInvalidToken = errors.New("token is not valid")
+	// ErrExpiredToken reports a personal access token whose expiry has passed.
+	// It remains distinct from an unknown token so API clients can renew the
+	// credential, while malformed and revoked values still collapse to
+	// ErrInvalidToken.
+	ErrExpiredToken = errors.New("personal access token has expired")
+	// ErrTokenExpired is the compatibility spelling used by token callers.
+	ErrTokenExpired = ErrExpiredToken
+	// ErrInvalidTokenRequest reports a token creation request that fails the
+	// token domain's kind, scope, selector, or permission validation.
+	ErrInvalidTokenRequest = errors.New("invalid personal access token request")
 	// ErrRateLimited reports that too many attempts failed in the window.
 	ErrRateLimited = errors.New("too many attempts; try again later")
 )

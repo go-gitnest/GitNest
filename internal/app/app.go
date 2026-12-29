@@ -88,6 +88,7 @@ func (a *App) Run(ctx context.Context) error {
 	accounts := identity.NewService(identityStore, identity.Argon2idHasher{}).
 		WithThrottling(identity.DefaultLoginFailureLimit, identity.DefaultInvitationFailureLimit)
 	api.RegisterAccounts(mux, accounts, a.config.PublicURL)
+	api.RegisterTokens(mux, accounts, accounts)
 	sshKeys := identity.NewSSHKeyService(identityStore)
 	api.RegisterSSHKeys(mux, accounts, sshKeys)
 

@@ -216,6 +216,10 @@ func statusFor(err error) (int, string) {
 		return http.StatusUnauthorized, "invalid credentials"
 	case errors.Is(err, identity.ErrInvalidToken):
 		return http.StatusUnauthorized, "not authenticated"
+	case errors.Is(err, identity.ErrExpiredToken):
+		return http.StatusUnauthorized, "personal access token has expired"
+	case errors.Is(err, identity.ErrInvalidTokenRequest):
+		return http.StatusUnprocessableEntity, err.Error()
 	case errors.Is(err, identity.ErrAccountDisabled):
 		return http.StatusForbidden, "this account is disabled"
 	case errors.Is(err, identity.ErrNotAdmin):
@@ -454,8 +458,11 @@ func accessToken(r *http.Request) string {
 		return cookie.Value
 	}
 	header := r.Header.Get("Authorization")
-	if len(header) > 7 && strings.EqualFold(header[:7], "bearer ") {
-		return strings.TrimSpace(header[7:])
+	if len(header) > 7 {
+		scheme, value, found := strings.Cut(strings.TrimSpace(header), " ")
+		if found && (strings.EqualFold(scheme, "bearer") || strings.EqualFold(scheme, "token")) {
+			return strings.TrimSpace(value)
+		}
 	}
 	return ""
 }
@@ -470,12 +477,22 @@ func requireSession(w http.ResponseWriter, r *http.Request, accounts AccountServ
 		writeError(w, http.StatusUnauthorized, "not authenticated")
 		return identity.User{}, nil, false
 	}
-	user, _, csrfDigest, err := accounts.ResolveSession(r.Context(), token)
-	if err != nil {
-		writeDomainError(w, err)
+	user, _, csrfDigest, sessionErr := accounts.ResolveSession(r.Context(), token)
+	if sessionErr == nil {
+		return user, csrfDigest, true
+	}
+	if resolver, ok := accounts.(TokenResolver); ok {
+		user, _, tokenErr := resolver.ResolveToken(r.Context(), token)
+		if tokenErr == nil {
+			// A PAT is an API credential and is not subject to browser CSRF. Its
+			// token restrictions remain attached to User for principalFor.
+			return user, nil, true
+		}
+		writeDomainError(w, tokenErr)
 		return identity.User{}, nil, false
 	}
-	return user, csrfDigest, true
+	writeDomainError(w, sessionErr)
+	return identity.User{}, nil, false
 }
 
 // requireCSRF verifies the session-bound CSRF token.
@@ -484,6 +501,9 @@ func requireSession(w http.ResponseWriter, r *http.Request, accounts AccountServ
 // request, verified before the handler runs: this function is called before any
 // work is done, and the comparison is constant time.
 func requireCSRF(w http.ResponseWriter, r *http.Request, csrfDigest []byte) bool {
+	if csrfDigest == nil {
+		return true
+	}
 	presented := r.Header.Get(CSRFTokenHeader)
 	if presented == "" {
 		writeError(w, http.StatusForbidden, "a CSRF token is required for this request")

@@ -83,7 +83,7 @@ func (a *TokenAuthenticator) Principal(r *http.Request) repository.Principal {
 		return repository.Anonymous()
 	}
 
-	user, _, err := a.tokens.ResolveToken(r.Context(), presented)
+	user, token, err := a.tokens.ResolveToken(r.Context(), presented)
 	if err != nil {
 		// The credential is not usable. **The value is never logged** — only the fact that
 		// a presented credential was refused, which is what an operator investigating a
@@ -92,7 +92,25 @@ func (a *TokenAuthenticator) Principal(r *http.Request) repository.Principal {
 			"reason", credentialReason(err))
 		return repository.Anonymous()
 	}
-	return repository.User(user.ID, user.IsAdmin)
+	kind := repository.CredentialKind(token.Kind)
+	if kind == "" {
+		kind = repository.CredentialClassicToken
+	}
+	return repository.TokenUser(user.ID, user.IsAdmin,
+		kind, token.Scopes,
+		string(token.Selector), token.SelectorOwnerID,
+		fineGrainedPermissions(token.Permissions))
+}
+
+func fineGrainedPermissions(permissions []identity.FineGrainedPermission) []repository.TokenRepositoryPermission {
+	result := make([]repository.TokenRepositoryPermission, 0, len(permissions))
+	for _, permission := range permissions {
+		result = append(result, repository.TokenRepositoryPermission{
+			Resource: permission.Resource, Level: permission.Level,
+			RepositoryID: permission.RepositoryID, OwnerID: permission.OwnerID,
+		})
+	}
+	return result
 }
 
 // credentialReason classifies a refusal without echoing anything derived from the token.

@@ -21,6 +21,13 @@ type AccountService interface {
 	AcceptInvitation(ctx context.Context, input identity.AcceptInvitationInput) (identity.User, error)
 }
 
+// TokenResolver is optional on the account seam so existing lightweight route
+// fakes remain valid while the production identity service can authenticate
+// both browser sessions and personal access tokens.
+type TokenResolver interface {
+	ResolveToken(ctx context.Context, presented string) (identity.User, identity.Token, error)
+}
+
 // sessionRoutes registers the account endpoints.
 //
 // Paths come from docs/architecture/urls-and-identifiers.md section 3, which

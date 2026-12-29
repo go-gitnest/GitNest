@@ -26,9 +26,9 @@ func splitScopes(value string) []string {
 // Two rules from the documents shape every statement here, and they are the reason the
 // queries look the way they do:
 //
-//   - **Only the digest is compared, and a revoked token is not a candidate.** The
-//     lookup filters `revoked_at IS NULL`, so a revoked token and one that never existed
-//     both find nothing and the caller cannot tell which it presented.
+//   - **Only the digest is compared, and a revoked token is not returned.** The
+//     lookup checks `revoked_at` before the credential reaches the service, so a
+//     revoked token cannot authenticate another request.
 //   - **Revocation is a timestamp, never a delete.** The audit record has to name a token
 //     that still exists, and a listing has to show what was revoked and when.
 
@@ -49,32 +49,70 @@ const scopeSeparator = ","
 // array literal — a small parser to get wrong about quoting, escaping, and NULLs, for a
 // column whose contents this package controls. `array_to_string` produces a value the
 // scan can read directly, and the delimiter is a character no scope contains.
-const tokenColumns = `id, user_id, name, token_prefix,
-	array_to_string(scopes, '` + scopeSeparator + `') AS scopes,
-	created_at, last_used_at, revoked_at`
+const tokenColumns = `id AS token_id, user_id AS token_user_id, name AS token_name,
+	token_prefix AS token_prefix, kind AS token_kind,
+	array_to_string(scopes, '` + scopeSeparator + `') AS token_scopes,
+	selector AS token_selector, selector_owner_id AS token_selector_owner_id,
+	created_at AS token_created_at, expires_at AS token_expires_at,
+	last_used_at AS token_last_used_at, revoked_at AS token_revoked_at`
 
 // CreateToken stores a new token.
 //
 // The prefix and the digest are written in one statement, so a row can never exist with
 // one and not the other.
 func (s *PostgresStore) CreateToken(ctx context.Context, token NewTokenRecord) (Token, error) {
+	if token.Kind == "" {
+		token.Kind = TokenKindClassic
+	}
+	if token.Kind == TokenKindClassic && len(token.Scopes) == 0 {
+		token.Scopes = []string{ScopeRepo}
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Token{}, fmt.Errorf("begin the token creation: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	var created Token
 	var scopes string
-	var lastUsed, revoked sql.NullTime
+	var kind string
+	var selector, selectorOwner sql.NullString
+	var expires, lastUsed, revoked sql.NullTime
 
-	err := s.db.QueryRowContext(ctx, `
-		INSERT INTO personal_access_tokens (id, user_id, name, token_prefix, token_hash, scopes)
-		VALUES ($1, $2, $3, $4, $5, $6)
+	err = tx.QueryRowContext(ctx, `
+		INSERT INTO personal_access_tokens
+			(id, user_id, name, token_prefix, token_hash, kind, scopes, selector, selector_owner_id, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, '')::uuid, $10)
 		RETURNING `+tokenColumns,
-		token.ID, token.UserID, token.Name, token.TokenPrefix, token.TokenHash, token.Scopes,
-	).Scan(&created.ID, &created.UserID, &created.Name, &created.Prefix, &scopes,
-		&created.CreatedAt, &lastUsed, &revoked)
+		token.ID, token.UserID, token.Name, token.TokenPrefix, token.TokenHash,
+		token.Kind, token.Scopes, token.Selector, token.SelectorOwnerID, token.ExpiresAt,
+	).Scan(&created.ID, &created.UserID, &created.Name, &created.Prefix, &kind, &scopes,
+		&selector, &selectorOwner, &created.CreatedAt, &expires, &lastUsed, &revoked)
 	if err != nil {
 		return Token{}, fmt.Errorf("create the token: %w", err)
 	}
+	created.Kind = TokenKind(kind)
 	created.Scopes = splitScopes(scopes)
+	created.Selector = FineGrainedSelector(selector.String)
+	created.SelectorOwnerID = selectorOwner.String
+	created.ExpiresAt = timeOrNil(expires)
 	created.LastUsedAt = timeOrNil(lastUsed)
 	created.RevokedAt = timeOrNil(revoked)
+	created.Permissions = append([]FineGrainedPermission(nil), token.Permissions...)
+	if len(token.Permissions) > 0 {
+		for _, permission := range token.Permissions {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO fine_grained_token_permissions
+					(token_id, resource, level, repository_id, owner_id)
+				VALUES ($1, $2, $3, NULLIF($4, '')::uuid, NULLIF($5, '')::uuid)`,
+				token.ID, permission.Resource, permission.Level, permission.RepositoryID, permission.OwnerID); err != nil {
+				return Token{}, fmt.Errorf("create token permissions: %w", err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return Token{}, fmt.Errorf("commit the token creation: %w", err)
+	}
 	return created, nil
 }
 
@@ -93,22 +131,36 @@ func (s *PostgresStore) FindTokenByHash(ctx context.Context, tokenHash []byte) (
 	var user User
 	var token Token
 	var scopes string
-	var lastUsed, revoked sql.NullTime
+	var kind string
+	var selector, selectorOwner sql.NullString
+	var expires, lastUsed, revoked sql.NullTime
 
 	err := s.db.QueryRowContext(ctx, `
-		SELECT u.id, u.username, u.email, u.status, u.is_admin, u.created_at,
-		       t.id, t.user_id, t.name, t.token_prefix, t.scopes, t.created_at, t.last_used_at, t.revoked_at
+		SELECT u.id AS user_id, u.username AS user_username, u.email AS user_email,
+		       u.status AS user_status, u.is_admin AS user_is_admin, u.created_at AS user_created_at,
+		       t.id AS token_id, t.user_id AS token_user_id, t.name AS token_name,
+		       t.token_prefix AS token_prefix, t.kind AS token_kind,
+		       array_to_string(t.scopes, '`+scopeSeparator+`') AS token_scopes,
+		       t.selector AS token_selector, t.selector_owner_id AS token_selector_owner_id,
+		       t.created_at AS token_created_at, t.expires_at AS token_expires_at,
+		       t.last_used_at AS token_last_used_at, t.revoked_at AS token_revoked_at
 		FROM personal_access_tokens t
 		JOIN users u ON u.id = t.user_id
-		WHERE t.token_hash = $1 AND t.revoked_at IS NULL`, tokenHash,
+		WHERE t.token_hash = $1`, tokenHash,
 	).Scan(&user.ID, &user.Username, &user.Email, &user.Status, &user.IsAdmin, &user.CreatedAt,
-		&token.ID, &token.UserID, &token.Name, &token.Prefix, &scopes,
-		&token.CreatedAt, &lastUsed, &revoked)
+		&token.ID, &token.UserID, &token.Name, &token.Prefix, &kind, &scopes,
+		&selector, &selectorOwner, &token.CreatedAt, &expires, &lastUsed, &revoked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return User{}, Token{}, ErrInvalidToken
 	}
 	if err != nil {
 		return User{}, Token{}, fmt.Errorf("resolve the token: %w", err)
+	}
+	if revoked.Valid {
+		return User{}, Token{}, ErrInvalidToken
+	}
+	if expires.Valid && !expires.Time.After(time.Now()) {
+		return User{}, Token{}, ErrExpiredToken
 	}
 
 	// A disabled account's token stops working, which is the rule administration.md
@@ -119,9 +171,23 @@ func (s *PostgresStore) FindTokenByHash(ctx context.Context, tokenHash []byte) (
 		return User{}, Token{}, ErrAccountDisabled
 	}
 
+	token.Kind = TokenKind(kind)
 	token.Scopes = splitScopes(scopes)
+	token.Selector = FineGrainedSelector(selector.String)
+	token.SelectorOwnerID = selectorOwner.String
+	token.ExpiresAt = timeOrNil(expires)
 	token.LastUsedAt = timeOrNil(lastUsed)
 	token.RevokedAt = timeOrNil(revoked)
+	if err := s.markTokenUsed(ctx, token.ID); err != nil {
+		return User{}, Token{}, err
+	}
+	tokenNow := time.Now().UTC()
+	token.LastUsedAt = &tokenNow
+	permissions, err := s.listFineGrainedPermissions(ctx, token.ID)
+	if err != nil {
+		return User{}, Token{}, err
+	}
+	token.Permissions = permissions
 	return user, token, nil
 }
 
@@ -139,24 +205,39 @@ func (s *PostgresStore) ListTokens(ctx context.Context, userID string) ([]Token,
 	if err != nil {
 		return nil, fmt.Errorf("list the tokens: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
 
 	tokens := []Token{}
 	for rows.Next() {
 		var token Token
 		var scopes string
-		var lastUsed, revoked sql.NullTime
-		if err := rows.Scan(&token.ID, &token.UserID, &token.Name, &token.Prefix, &scopes,
-			&token.CreatedAt, &lastUsed, &revoked); err != nil {
+		var kind string
+		var selector, selectorOwner sql.NullString
+		var expires, lastUsed, revoked sql.NullTime
+		if err := rows.Scan(&token.ID, &token.UserID, &token.Name, &token.Prefix, &kind, &scopes,
+			&selector, &selectorOwner, &token.CreatedAt, &expires, &lastUsed, &revoked); err != nil {
 			return nil, fmt.Errorf("read a token: %w", err)
 		}
+		token.Kind = TokenKind(kind)
+		token.Selector = FineGrainedSelector(selector.String)
+		token.SelectorOwnerID = selectorOwner.String
+		token.ExpiresAt = timeOrNil(expires)
 		token.Scopes = splitScopes(scopes)
 		token.LastUsedAt = timeOrNil(lastUsed)
 		token.RevokedAt = timeOrNil(revoked)
 		tokens = append(tokens, token)
 	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("list the tokens: %w", err)
+	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list the tokens: %w", err)
+	}
+	for index := range tokens {
+		permissions, err := s.listFineGrainedPermissions(ctx, tokens[index].ID)
+		if err != nil {
+			return nil, err
+		}
+		tokens[index].Permissions = permissions
 	}
 	return tokens, nil
 }
@@ -202,6 +283,43 @@ func (s *PostgresStore) RevokeTokenByPrefix(ctx context.Context, prefix string) 
 		return 0, fmt.Errorf("revoke the token by prefix: %w", err)
 	}
 	return int(affected), nil
+}
+
+func (s *PostgresStore) markTokenUsed(ctx context.Context, tokenID string) error {
+	if _, err := s.db.ExecContext(ctx, `
+		UPDATE personal_access_tokens
+		SET last_used_at = NOW()
+		WHERE id = $1 AND revoked_at IS NULL
+		  AND (expires_at IS NULL OR expires_at > NOW())`, tokenID); err != nil {
+		return fmt.Errorf("record token use: %w", err)
+	}
+	return nil
+}
+
+func (s *PostgresStore) listFineGrainedPermissions(ctx context.Context, tokenID string) ([]FineGrainedPermission, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT resource AS permission_resource, level AS permission_level,
+		       COALESCE(repository_id::text, '') AS permission_repository_id,
+		       COALESCE(owner_id::text, '') AS permission_owner_id
+		FROM fine_grained_token_permissions
+		WHERE token_id = $1
+		ORDER BY resource, level, repository_id, owner_id`, tokenID)
+	if err != nil {
+		return nil, fmt.Errorf("list token permissions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	permissions := []FineGrainedPermission{}
+	for rows.Next() {
+		var permission FineGrainedPermission
+		if err := rows.Scan(&permission.Resource, &permission.Level, &permission.RepositoryID, &permission.OwnerID); err != nil {
+			return nil, fmt.Errorf("read token permission: %w", err)
+		}
+		permissions = append(permissions, permission)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list token permissions: %w", err)
+	}
+	return permissions, nil
 }
 
 // timeOrNil converts a nullable timestamp to a pointer.

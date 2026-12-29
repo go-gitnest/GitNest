@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // The personal access token service.
@@ -22,9 +23,17 @@ type CreateTokenInput struct {
 	// Phase 1 issues a token only for its own owner, so there is no separate owner field:
 	// an administrator acting on someone else's behalf is a phase-8 administration
 	// surface, and adding the field now would create a path with no caller to test it.
-	ActorID string
-	Name    string
-	Scopes  []string
+	ActorID             string
+	Name                string
+	Scopes              []string
+	Kind                TokenKind
+	TokenKind           TokenKind
+	ExpiresAt           *time.Time
+	Selector            FineGrainedSelector
+	SelectorType        FineGrainedSelector
+	SelectorOwnerID     string
+	Permissions         []FineGrainedPermission
+	ResourcePermissions []FineGrainedPermission
 }
 
 // CreatedToken is a newly issued token, with the one and only copy of its value.
@@ -48,9 +57,16 @@ type CreatedToken struct {
 func (s *Service) CreateToken(ctx context.Context, input CreateTokenInput) (CreatedToken, error) {
 	normalized, err := NewTokenInput{
 		UserID: input.ActorID, Name: input.Name, Scopes: input.Scopes,
+		Kind: input.Kind, TokenKind: input.TokenKind, ExpiresAt: input.ExpiresAt,
+		Selector: input.Selector, SelectorType: input.SelectorType,
+		SelectorOwnerID: input.SelectorOwnerID,
+		Permissions:     input.Permissions, ResourcePermissions: input.ResourcePermissions,
 	}.ValidateNormalized()
 	if err != nil {
-		return CreatedToken{}, err
+		return CreatedToken{}, fmt.Errorf("%w: %v", ErrInvalidTokenRequest, err)
+	}
+	if normalized.ExpiresAt != nil && !normalized.ExpiresAt.After(s.now()) {
+		return CreatedToken{}, fmt.Errorf("%w: a token expiry must be in the future", ErrInvalidTokenRequest)
 	}
 
 	// The account is resolved first, so a token is never issued for one that cannot use
@@ -70,12 +86,17 @@ func (s *Service) CreateToken(ctx context.Context, input CreateTokenInput) (Crea
 	}
 
 	created, err := s.store.CreateToken(ctx, NewTokenRecord{
-		ID:          newTokenIdentifier(),
-		UserID:      normalized.UserID,
-		Name:        normalized.Name,
-		TokenPrefix: PrefixOf(value),
-		TokenHash:   digest,
-		Scopes:      normalized.Scopes,
+		ID:              newTokenIdentifier(),
+		UserID:          normalized.UserID,
+		Name:            normalized.Name,
+		TokenPrefix:     PrefixOf(value),
+		TokenHash:       digest,
+		Scopes:          normalized.Scopes,
+		Kind:            normalized.Kind,
+		ExpiresAt:       normalized.ExpiresAt,
+		Selector:        normalized.Selector,
+		SelectorOwnerID: normalized.SelectorOwnerID,
+		Permissions:     normalized.Permissions,
 	})
 	if err != nil {
 		return CreatedToken{}, err
@@ -97,7 +118,22 @@ func (s *Service) ResolveToken(ctx context.Context, presented string) (User, Tok
 	if err := ValidateTokenShape(trimmed); err != nil {
 		return User{}, Token{}, err
 	}
-	return s.store.FindTokenByHash(ctx, HashToken(trimmed))
+	user, token, err := s.store.FindTokenByHash(ctx, HashToken(trimmed))
+	if err != nil {
+		return User{}, Token{}, err
+	}
+	if token.ExpiresAt != nil && !token.ExpiresAt.After(s.now()) {
+		return User{}, Token{}, ErrExpiredToken
+	}
+	// The token's restrictions are carried with the resolved user so every
+	// transport can construct the same repository principal. The raw value and
+	// digest never leave the resolver.
+	user.TokenCredential = &TokenCredential{
+		Kind: token.Kind, Scopes: append([]string(nil), token.Scopes...),
+		Selector: token.Selector, SelectorOwnerID: token.SelectorOwnerID,
+		Permissions: append([]FineGrainedPermission(nil), token.Permissions...),
+	}
+	return user, token, nil
 }
 
 // ListTokens returns an account's tokens. A revoked token is listed, so its owner can

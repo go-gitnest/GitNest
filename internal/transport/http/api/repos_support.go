@@ -26,10 +26,16 @@ func viewer(r *http.Request, accounts AccountService) identity.User {
 		return identity.User{}
 	}
 	user, _, _, err := accounts.ResolveSession(r.Context(), token)
-	if err != nil {
-		return identity.User{}
+	if err == nil {
+		return user
 	}
-	return user
+	if resolver, ok := accounts.(TokenResolver); ok {
+		user, _, tokenErr := resolver.ResolveToken(r.Context(), token)
+		if tokenErr == nil {
+			return user
+		}
+	}
+	return identity.User{}
 }
 
 // pagination is a parsed `page`/`per_page` pair.

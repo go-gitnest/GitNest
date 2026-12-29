@@ -25,10 +25,10 @@
 //
 // # Credentials
 //
-// This version resolves every caller as anonymous. The model that turns an
-// `Authorization` header into a principal is the credential workstream in phase
-// 4, and W1.7's acceptance criteria are anonymous-scoped. A presented header is
-// therefore ignored rather than partly honoured, and it is never logged.
+// TokenAuthenticator resolves `Authorization: Bearer` and `Authorization:
+// token` credentials, plus Git's Basic credential form, into the same principal
+// that the repository service uses for API access. Invalid credentials resolve
+// as anonymous and are never logged with their value.
 package git
 
 import (
@@ -88,13 +88,10 @@ var serviceLine = []byte("# service=git-upload-pack\n")
 // (docs/security/threat-model.md T-A3), so this package asks one question —
 // "who is this?" — and leaves every access decision to internal/repository.
 //
-// **The production implementation is AnonymousAuthenticator, and that is
-// deliberate.** The model that turns an `Authorization` header into a verified
-// principal is the credential workstream in phase 4 (W4.8). Until it exists, a
-// credential this server cannot verify must not appear to authenticate anyone,
-// so the header is ignored rather than partly honoured. The interface exists now
-// so that plugging the model in is a wiring change, and so that the
-// authorization paths beyond anonymous are testable rather than unreachable.
+// The production implementation is TokenAuthenticator, while
+// AnonymousAuthenticator remains useful for anonymous-only tests and public
+// fixtures. A credential this server cannot verify resolves to anonymous, so a
+// failed credential never becomes an alternate authorization path.
 type Authenticator interface {
 	Principal(r *http.Request) repository.Principal
 }
