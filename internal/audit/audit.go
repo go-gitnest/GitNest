@@ -157,6 +157,8 @@ const (
 	ActionPullRequestClosed         = "pull_request.closed"
 	ActionPullRequestReopened       = "pull_request.reopened"
 	ActionPullRequestMerged         = "pull_request.merged"
+	// Review submission is part of the phase-3 pull-request timeline.
+	ActionPullRequestReviewSubmitted = "pull_request.review_submitted"
 )
 
 // ActorKind is the kind of principal that acted.
@@ -220,6 +222,8 @@ const (
 	SubjectMilestone = "milestone"
 	// SubjectPullRequest is one pull request.
 	SubjectPullRequest = "pull_request"
+	// SubjectReview is one submitted review.
+	SubjectReview = "review"
 )
 
 // Event is one record.
