@@ -121,3 +121,22 @@ step filtering that returns step boundaries. Authorization goes
 through the repository permission service: no read access returns the
 same not-found as a private repository, and no log read path crosses
 jobs. Log retention tied to the run is deferred.
+
+
+## Producer hooks and check reporting (W5.2 completion, W5.16)
+
+Real pushes and pull-request lifecycle events now create durable workflow
+run requests for matching workflows, exactly once per event under duplicate
+delivery or restart. Branch, tag, and path filters are honored; workflow
+files are read at the triggering ref (push head, or the pull-request head
+SHA). Fork pull requests receive no secrets and a read-only token. A
+discovery failure is recorded durably and never fails the push or
+pull-request operation itself.
+
+Run and job conclusions are published as check runs keyed by head SHA plus
+workflow/job name. The authoritative result for a name is the latest
+completed run for that head SHA; results for a superseded head SHA never
+count toward the current head, re-runs update the same check, and cancelled
+or skipped runs report that state explicitly rather than success. Check
+output is bounded and treated as untrusted text. Required-check merge
+gating remains with the branch-protection work (W8.3).

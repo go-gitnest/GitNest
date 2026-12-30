@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-gitnest/GitNest/internal/actions"
+	"github.com/go-gitnest/GitNest/internal/actions/workflow"
 	"github.com/go-gitnest/GitNest/internal/activity"
 	"github.com/go-gitnest/GitNest/internal/audit"
 	"github.com/go-gitnest/GitNest/internal/comments"
@@ -42,6 +43,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/transport/http/web"
 	"github.com/go-gitnest/GitNest/internal/webhooks"
 	webassets "github.com/go-gitnest/GitNest/web"
+	"golang.org/x/sync/errgroup"
 )
 
 // gitConcurrency returns the admission bound for concurrent Git processes.
@@ -82,8 +84,31 @@ func RunActionsWorker(ctx context.Context, cfg config.Config, executable string)
 		return err
 	}
 	defer db.Close()
+	layout, err := storage.NewLayout(cfg.RepoRoot, cfg.TmpRoot)
+	if err != nil {
+		return err
+	}
+	gitRunner, err := platformgit.NewRunner("git", layout, gitConcurrency())
+	if err != nil {
+		return err
+	}
+	content, err := gittransport.NewReader(gitRunner, layout)
+	if err != nil {
+		return err
+	}
+	pushEvents, err := gittransport.NewPushEvents(db.DB, layout, gitRunner.Binary())
+	if err != nil {
+		return err
+	}
+	producer := actions.NewProducer(actions.NewDatabaseService(db.DB), workflow.FileDiscovery{Content: content}).
+		WithPathResolver(actions.GitChangedPaths(gitRunner, layout))
+	eventWorker := actions.NewEventWorker(db.DB, producer)
 	secrets := actions.NewSecretServiceWithInstanceKey(actions.NewPostgresActionSecretStore(db.DB), cfg.SecretKey)
-	return actions.NewJobWorker(db.DB, secrets, process).Run(ctx)
+	jobWorker := actions.NewJobWorker(db.DB, secrets, process)
+	workers, ctx := errgroup.WithContext(ctx)
+	workers.Go(func() error { return eventWorker.Run(ctx, pushEvents.Recover) })
+	workers.Go(func() error { return jobWorker.Run(ctx) })
+	return workers.Wait()
 }
 
 // Run opens the dependencies, serves HTTP, and blocks until ctx is cancelled or

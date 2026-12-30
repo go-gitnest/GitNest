@@ -54,9 +54,27 @@ type CheckRun struct {
 	Conclusion    CheckConclusion // Empty until completed.
 	DetailsURL    string
 	Required      bool // This run declares the name required for the pull request.
+	Summary       string
+	Annotations   []CheckAnnotation
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
+
+// CheckAnnotation is bounded untrusted text attached to a check report.
+type CheckAnnotation struct {
+	Path      string `json:"path"`
+	StartLine int    `json:"start_line"`
+	EndLine   int    `json:"end_line"`
+	Level     string `json:"level"`
+	Message   string `json:"message"`
+}
+
+const (
+	MaxCheckSummaryBytes    = 4096
+	MaxCheckAnnotations     = 50
+	MaxCheckAnnotationBytes = 32 << 10
+	MaxCheckAnnotationText  = 2048
+)
 
 type SubmitCheckRunInput struct {
 	Actor        repository.Principal
@@ -176,6 +194,31 @@ func validateCheckRun(run CheckRun) error {
 		if err != nil || (details.Scheme != "http" && details.Scheme != "https") || details.Hostname() == "" || details.User != nil ||
 			!utf8.ValidString(run.DetailsURL) || utf8.RuneCountInString(run.DetailsURL) > 2048 {
 			return ErrInvalidCheckDetailsURL
+		}
+	}
+	return nil
+}
+
+func validatePublishedCheck(run CheckRun) error {
+	if err := validateCheckRun(run); err != nil {
+		return err
+	}
+	if len(run.Summary) > MaxCheckSummaryBytes || !utf8.ValidString(run.Summary) || strings.ContainsRune(run.Summary, 0) {
+		return errors.New("check summary is too large")
+	}
+	if len(run.Annotations) > MaxCheckAnnotations {
+		return errors.New("too many check annotations")
+	}
+	for _, annotation := range run.Annotations {
+		if annotation.StartLine < 1 || annotation.EndLine < annotation.StartLine {
+			return errors.New("check annotation line range is invalid")
+		}
+		if annotation.Level != "" && annotation.Level != "notice" && annotation.Level != "warning" && annotation.Level != "failure" {
+			return errors.New("check annotation level is invalid")
+		}
+		if len(annotation.Path) > 1024 || len(annotation.Message) > MaxCheckAnnotationText ||
+			strings.ContainsRune(annotation.Path, 0) || strings.ContainsRune(annotation.Message, 0) {
+			return errors.New("check annotation text is too large")
 		}
 	}
 	return nil

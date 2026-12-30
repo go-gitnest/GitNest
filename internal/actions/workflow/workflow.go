@@ -325,13 +325,15 @@ func (s *StringList) UnmarshalYAML(node *yaml.Node) error {
 }
 
 // Event is the input to trigger evaluation. ChangedPaths are repository paths
-// relative to the root, and Ref is a branch or tag name (without refs/*).
+// relative to the root. Ref names the triggering ref. A pull request can
+// supply BaseRef separately because branch filters match the target branch.
 type Event struct {
 	Name             string
 	ID               string
 	RepositoryID     string
 	ActorID          string
 	Ref              string
+	BaseRef          string
 	Before           string
 	After            string
 	ChangedPaths     []string
@@ -928,16 +930,23 @@ func (t Triggers) Has(name string) bool {
 func (t Triggers) Matches(event Event) bool {
 	switch event.Name {
 	case EventPush:
-		if t.Push == nil {
-			return false
-		}
 		trigger := t.Push
 		if strings.HasPrefix(event.Ref, "refs/tags/") {
+			name := strings.TrimPrefix(event.Ref, "refs/tags/")
+			if t.Tag != nil && (event.Before == "" || gittransport.IsZeroObjectID(event.Before)) &&
+				matchRef(name, t.Tag.Tags, t.Tag.TagsIgnore) {
+				return true
+			}
+			if trigger == nil {
+				return false
+			}
 			if len(trigger.Tags) == 0 && len(trigger.TagsIgnore) == 0 && (len(trigger.Branches) > 0 || len(trigger.BranchesIgnore) > 0) {
 				return false
 			}
-			name := strings.TrimPrefix(event.Ref, "refs/tags/")
-			return matchRef(name, trigger.Tags, trigger.TagsIgnore) && matchPaths(event.ChangedPaths, nil, nil)
+			return matchRef(name, trigger.Tags, trigger.TagsIgnore)
+		}
+		if trigger == nil {
+			return false
 		}
 		if len(trigger.Tags) > 0 || len(trigger.TagsIgnore) > 0 {
 			if len(trigger.Branches) == 0 && len(trigger.BranchesIgnore) == 0 {
@@ -954,7 +963,11 @@ func (t Triggers) Matches(event Event) bool {
 		if len(trigger.Types) > 0 && !contains(trigger.Types, event.Action) {
 			return false
 		}
-		name := strings.TrimPrefix(strings.TrimPrefix(event.Ref, "refs/heads/"), "refs/tags/")
+		ref := event.BaseRef
+		if ref == "" {
+			ref = event.Ref
+		}
+		name := strings.TrimPrefix(ref, "refs/heads/")
 		return matchRef(name, trigger.Branches, trigger.BranchesIgnore) && matchPaths(event.ChangedPaths, trigger.Paths, trigger.PathsIgnore)
 	case EventWorkflowDispatch:
 		return t.WorkflowDispatch != nil
@@ -975,6 +988,19 @@ func (t Triggers) Matches(event Event) bool {
 			return false
 		}
 		return matchRef(strings.TrimPrefix(event.Ref, "refs/tags/"), t.Tag.Tags, t.Tag.TagsIgnore)
+	default:
+		return false
+	}
+}
+
+// HasPathFilters reports whether matching this event can require a Git diff.
+func (t Triggers) HasPathFilters(event Event) bool {
+	switch event.Name {
+	case EventPush:
+		return !strings.HasPrefix(event.Ref, "refs/tags/") && t.Push != nil &&
+			len(t.Push.Paths)+len(t.Push.PathsIgnore) != 0
+	case EventPullRequest:
+		return t.PullRequest != nil && len(t.PullRequest.Paths)+len(t.PullRequest.PathsIgnore) != 0
 	default:
 		return false
 	}
@@ -1024,7 +1050,7 @@ func matchRef(value string, positive, negative StringList) bool {
 
 func matchPaths(paths []string, positive, negative StringList) bool {
 	if len(paths) == 0 {
-		return true
+		return len(positive)+len(negative) == 0
 	}
 	positivePatterns := make(StringList, 0, len(positive))
 	exclusions := make(StringList, 0, len(negative))
@@ -1150,10 +1176,12 @@ func (d FileDiscovery) Discover(ctx context.Context, storageID, revision string)
 	}
 	sort.Strings(paths)
 	definitions := make([]Definition, 0, len(paths))
+	var failures error
 	for _, path := range paths {
 		file, err := d.Content.ReadFile(ctx, storageID, commit, path)
 		if err != nil {
-			return nil, fmt.Errorf("read workflow %s: %w", path, err)
+			failures = errors.Join(failures, fmt.Errorf("read workflow %s: %w", path, err))
+			continue
 		}
 		limits := d.Limits
 		if limits.MaxFileBytes == 0 {
@@ -1161,12 +1189,13 @@ func (d FileDiscovery) Discover(ctx context.Context, storageID, revision string)
 		}
 		definition, err := ParseWithLimits(file.Content, limits)
 		if err != nil {
-			return nil, fmt.Errorf("parse workflow %s: %w", path, err)
+			failures = errors.Join(failures, fmt.Errorf("parse workflow %s: %w", path, err))
+			continue
 		}
 		definition.Path, definition.CommitSHA = path, commit
 		definitions = append(definitions, definition)
 	}
-	return definitions, nil
+	return definitions, failures
 }
 
 // Discover is the functional form used by callers that do not need to retain

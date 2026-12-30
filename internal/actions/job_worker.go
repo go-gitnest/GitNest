@@ -83,13 +83,17 @@ func (w *JobWorker) Run(ctx context.Context) error {
 // RunOne claims one lease, resolves its immutable inputs and credentials in the
 // control plane, and supervises its execution outside this process.
 func (w *JobWorker) RunOne(ctx context.Context) (bool, error) {
+	reported, err := w.publishNextCheckReport(ctx)
+	if err != nil {
+		return false, err
+	}
 	job, err := w.scheduler.Claim(ctx, w.id)
 	if err != nil {
 		return false, err
 	}
 	if job == nil {
 		// Claim may have skipped the remaining jobs while evaluating needs.
-		return false, w.finishRuns(ctx, "")
+		return reported, w.finishRuns(ctx, "")
 	}
 	if _, err := w.db.ExecContext(ctx, `
 		UPDATE workflow_runs SET status = 'in_progress', started_at = COALESCE(started_at, now())
@@ -141,7 +145,11 @@ func (w *JobWorker) RunOne(ctx context.Context) (bool, error) {
 	if err := w.jobs.CompleteExecution(ctx, *job, state, logLabel(completion.Error), completion.Conclusion, time.Now().UTC()); err != nil {
 		return true, err
 	}
-	return true, w.finishRuns(ctx, job.RunID)
+	if err := w.finishRuns(ctx, job.RunID); err != nil {
+		return true, err
+	}
+	_, err = w.publishNextCheckReport(ctx)
+	return true, err
 }
 
 func (w *JobWorker) keepLease(ctx context.Context, job scheduler.Job) error {

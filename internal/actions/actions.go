@@ -51,6 +51,7 @@ type Workflow struct {
 	CommitSHA    string
 	Definition   workflow.Definition
 	Enabled      bool
+	ForkOnly     bool
 	CreatedAt    time.Time
 }
 
@@ -129,13 +130,17 @@ func (s *Service) MintWorkflowToken(ctx context.Context, runID, repositoryID str
 }
 
 func (s *Service) SaveWorkflow(ctx context.Context, repositoryID string, definition workflow.Definition) (Workflow, error) {
+	return s.saveWorkflow(ctx, repositoryID, definition, false)
+}
+
+func (s *Service) saveWorkflow(ctx context.Context, repositoryID string, definition workflow.Definition, forkOnly bool) (Workflow, error) {
 	if s == nil || s.store == nil {
 		return Workflow{}, errors.New("actions store is not configured")
 	}
 	if repositoryID == "" || definition.Path == "" || definition.CommitSHA == "" {
 		return Workflow{}, fmt.Errorf("%w: repository, path, and commit SHA are required", ErrInvalidEvent)
 	}
-	return s.store.SaveWorkflow(ctx, Workflow{ID: uuid.NewString(), RepositoryID: repositoryID, Path: definition.Path, CommitSHA: definition.CommitSHA, Definition: definition, Enabled: !definition.Disabled, CreatedAt: s.now()})
+	return s.store.SaveWorkflow(ctx, Workflow{ID: uuid.NewString(), RepositoryID: repositoryID, Path: definition.Path, CommitSHA: definition.CommitSHA, Definition: definition, Enabled: !definition.Disabled, ForkOnly: forkOnly, CreatedAt: s.now()})
 }
 
 // DiscoverAndStore reads workflow files at the requested ref and stores each
@@ -162,6 +167,10 @@ func (s *Service) DiscoverAndStore(ctx context.Context, repositoryID, storageID,
 // deliveries, and the store's unique constraint makes the operation safe to
 // retry after a process restart.
 func (s *Service) Ingest(ctx context.Context, repositoryID string, definitions []workflow.Definition, event Event) ([]RunRequest, error) {
+	return s.ingest(ctx, repositoryID, definitions, event, false)
+}
+
+func (s *Service) ingest(ctx context.Context, repositoryID string, definitions []workflow.Definition, event Event, keepGoingAfterPlanningFailure bool) ([]RunRequest, error) {
 	if s == nil || s.store == nil {
 		return nil, errors.New("actions store is not configured")
 	}
@@ -185,9 +194,7 @@ func (s *Service) Ingest(ctx context.Context, repositoryID string, definitions [
 		event.Inputs = map[string]any{}
 	}
 	key := EventIdempotencyKey(event)
-	if event.Name == EventWorkflowDispatch && event.ID == "" {
-		key = EventIdempotencyKey(event)
-	}
+	fork := event.IsFork || isFork(event, repositoryID)
 	requests := make([]RunRequest, 0, len(definitions))
 	for _, definition := range definitions {
 		if definition.Disabled || !definition.On.Matches(event) {
@@ -198,7 +205,7 @@ func (s *Service) Ingest(ctx context.Context, repositoryID string, definitions [
 				return nil, err
 			}
 		}
-		stored, err := s.SaveWorkflow(ctx, repositoryID, definition)
+		stored, err := s.saveWorkflow(ctx, repositoryID, definition, fork)
 		if err != nil {
 			return nil, err
 		}
@@ -212,16 +219,15 @@ func (s *Service) Ingest(ctx context.Context, repositoryID string, definitions [
 		if len(payload) == 0 {
 			payload = []byte("{}")
 		}
-		request := RunRequest{ID: uuid.NewString(), WorkflowID: stored.ID, RepositoryID: repositoryID, EventName: event.Name, IdempotencyKey: key, ActorID: event.ActorID, Ref: event.Ref, HeadSHA: event.After, DefinitionSHA: stored.CommitSHA, WorkflowPath: stored.Path, Payload: payload, ForkNoSecrets: event.IsFork || isFork(event, repositoryID), Status: "queued", CreatedAt: s.now()}
+		request := RunRequest{ID: uuid.NewString(), WorkflowID: stored.ID, RepositoryID: repositoryID, EventName: event.Name, IdempotencyKey: key, ActorID: event.ActorID, Ref: event.Ref, HeadSHA: event.After, DefinitionSHA: stored.CommitSHA, WorkflowPath: stored.Path, Payload: payload, ForkNoSecrets: fork, Status: "queued", CreatedAt: s.now()}
 		request.MatrixJobLimit = s.limits.MaxMatrixJobs
 		request, _, err = s.store.EnqueueRunRequest(ctx, request)
-		if err != nil {
-			if request.ID != "" {
-				requests = append(requests, request)
-			}
+		if request.ID != "" {
+			requests = append(requests, request)
+		}
+		if err != nil && (!keepGoingAfterPlanningFailure || request.PlanningError == "") {
 			return requests, err
 		}
-		requests = append(requests, request)
 	}
 	return requests, nil
 }
@@ -299,7 +305,13 @@ func (s *Service) Dispatch(ctx context.Context, repositoryID string, definition 
 
 func EventIdempotencyKey(event Event) string {
 	if event.ID != "" {
-		return event.ID
+		if len(event.ID) <= 512 {
+			return event.ID
+		}
+		// Push occurrence keys include refs, whose bound exceeds the
+		// request key column. Keep replay stable for those refs too.
+		sum := sha256.Sum256([]byte(event.ID))
+		return "sha256:" + hex.EncodeToString(sum[:])
 	}
 	data, _ := json.Marshal(struct {
 		Name, RepositoryID, Ref, Before, After, Action, EventType string
@@ -337,10 +349,11 @@ type MemoryStore struct {
 	requests  map[string]RunRequest
 	runs      map[string]Run
 	jobs      map[string][]scheduler.Job
+	failures  map[string]EventFailure
 }
 
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{workflows: map[string]Workflow{}, byKey: map[string]string{}, requests: map[string]RunRequest{}, runs: map[string]Run{}, jobs: map[string][]scheduler.Job{}}
+	return &MemoryStore{workflows: map[string]Workflow{}, byKey: map[string]string{}, requests: map[string]RunRequest{}, runs: map[string]Run{}, jobs: map[string][]scheduler.Job{}, failures: map[string]EventFailure{}}
 }
 
 func workflowKey(repositoryID, path, sha string) string {
@@ -352,6 +365,10 @@ func (m *MemoryStore) SaveWorkflow(_ context.Context, workflowRow Workflow) (Wor
 	defer m.mu.Unlock()
 	key := workflowKey(workflowRow.RepositoryID, workflowRow.Path, workflowRow.CommitSHA)
 	if existing, ok := m.workflows[key]; ok {
+		if existing.ForkOnly && !workflowRow.ForkOnly {
+			existing.ForkOnly = false
+			m.workflows[key] = existing
+		}
 		return existing, nil
 	}
 	if workflowRow.ID == "" {
@@ -366,7 +383,7 @@ func (m *MemoryStore) ListWorkflows(_ context.Context, repositoryID string) ([]W
 	defer m.mu.Unlock()
 	latest := map[string]Workflow{}
 	for _, row := range m.workflows {
-		if row.RepositoryID != repositoryID || row.ID == "" {
+		if row.RepositoryID != repositoryID || row.ID == "" || row.ForkOnly {
 			continue
 		}
 		current, ok := latest[row.Path]
@@ -385,7 +402,7 @@ func (m *MemoryStore) FindWorkflow(_ context.Context, repositoryID, path, sha st
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	row, ok := m.workflows[workflowKey(repositoryID, path, sha)]
-	if !ok {
+	if !ok || row.ForkOnly {
 		return Workflow{}, ErrWorkflowNotFound
 	}
 	return row, nil
@@ -395,7 +412,7 @@ func (m *MemoryStore) FindWorkflowByID(_ context.Context, repositoryID, id strin
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, row := range m.workflows {
-		if row.RepositoryID == repositoryID && row.ID == id {
+		if row.RepositoryID == repositoryID && row.ID == id && !row.ForkOnly {
 			return row, nil
 		}
 	}
@@ -436,6 +453,32 @@ func (m *MemoryStore) EnqueueRunRequest(_ context.Context, request RunRequest) (
 func (m *MemoryStore) RequestCount() int { m.mu.Lock(); defer m.mu.Unlock(); return len(m.requests) }
 func (m *MemoryStore) RunCount() int     { m.mu.Lock(); defer m.mu.Unlock(); return len(m.runs) }
 
+func (m *MemoryStore) RecordEventFailure(_ context.Context, failure EventFailure) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := failure.RepositoryID + "\x00" + failure.EventName + "\x00" + failure.IdempotencyKey
+	if _, exists := m.failures[key]; !exists {
+		m.failures[key] = failure
+	}
+	return nil
+}
+
+func (m *MemoryStore) EventFailureCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.failures)
+}
+
+func (m *MemoryStore) EventFailures() []EventFailure {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	result := make([]EventFailure, 0, len(m.failures))
+	for _, failure := range m.failures {
+		result = append(result, failure)
+	}
+	return result
+}
+
 func (m *MemoryStore) workflowByIDLocked(id string) (Workflow, bool) {
 	for _, row := range m.workflows {
 		if row.ID == id {
@@ -472,19 +515,22 @@ func (s *PostgresStore) SaveWorkflow(ctx context.Context, row Workflow) (Workflo
 		row.ID = uuid.NewString()
 	}
 	err = s.db.QueryRowContext(ctx, `
-		INSERT INTO workflows (id, repository_id, path, commit_sha, definition, enabled, created_at)
-		VALUES ($1, $2, $3, $4, $5::jsonb, $6, COALESCE($7, now()))
-		ON CONFLICT (repository_id, path, commit_sha) DO NOTHING
-		RETURNING id::text, created_at`, row.ID, row.RepositoryID, row.Path, row.CommitSHA, definition, row.Enabled, row.CreatedAt).Scan(&row.ID, &row.CreatedAt)
+		INSERT INTO workflows (id, repository_id, path, commit_sha, definition, enabled, created_at, fork_only)
+		VALUES ($1, $2, $3, $4, $5::jsonb, $6, COALESCE($7, now()), $8)
+		ON CONFLICT (repository_id, path, commit_sha) DO UPDATE SET fork_only = false
+		    WHERE workflows.fork_only AND NOT EXCLUDED.fork_only
+		RETURNING id::text, created_at, definition, enabled, fork_only`,
+		row.ID, row.RepositoryID, row.Path, row.CommitSHA, definition, row.Enabled, row.CreatedAt, row.ForkOnly).
+		Scan(&row.ID, &row.CreatedAt, &definition, &row.Enabled, &row.ForkOnly)
 	if errors.Is(err, sql.ErrNoRows) {
-		var storedDefinition []byte
-		err = s.db.QueryRowContext(ctx, `SELECT id::text, created_at, definition, enabled FROM workflows WHERE repository_id = $1 AND path = $2 AND commit_sha = $3`, row.RepositoryID, row.Path, row.CommitSHA).Scan(&row.ID, &row.CreatedAt, &storedDefinition, &row.Enabled)
-		if err == nil {
-			err = json.Unmarshal(storedDefinition, &row.Definition)
-		}
+		err = s.db.QueryRowContext(ctx, `SELECT id::text, created_at, definition, enabled, fork_only FROM workflows WHERE repository_id = $1 AND path = $2 AND commit_sha = $3`, row.RepositoryID, row.Path, row.CommitSHA).
+			Scan(&row.ID, &row.CreatedAt, &definition, &row.Enabled, &row.ForkOnly)
 	}
 	if err != nil {
 		return Workflow{}, fmt.Errorf("save workflow: %w", err)
+	}
+	if err := json.Unmarshal(definition, &row.Definition); err != nil {
+		return Workflow{}, fmt.Errorf("decode stored workflow: %w", err)
 	}
 	row.Definition.Path, row.Definition.CommitSHA = row.Path, row.CommitSHA
 	return row, nil
@@ -494,7 +540,7 @@ func (s *PostgresStore) ListWorkflows(ctx context.Context, repositoryID string) 
 	if s == nil || s.db == nil {
 		return nil, errors.New("actions database is not configured")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT ON (path) id::text, path, commit_sha, definition, enabled, created_at FROM workflows WHERE repository_id = $1 ORDER BY path, created_at DESC, id DESC`, repositoryID)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT ON (path) id::text, path, commit_sha, definition, enabled, created_at FROM workflows WHERE repository_id = $1 AND NOT fork_only ORDER BY path, created_at DESC, id DESC`, repositoryID)
 	if err != nil {
 		return nil, err
 	}
@@ -521,7 +567,7 @@ func (s *PostgresStore) FindWorkflow(ctx context.Context, repositoryID, path, sh
 	}
 	var row Workflow
 	var definition []byte
-	err := s.db.QueryRowContext(ctx, `SELECT id::text, path, commit_sha, definition, enabled, created_at FROM workflows WHERE repository_id = $1 AND path = $2 AND commit_sha = $3`, repositoryID, path, sha).Scan(&row.ID, &row.Path, &row.CommitSHA, &definition, &row.Enabled, &row.CreatedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT id::text, path, commit_sha, definition, enabled, created_at FROM workflows WHERE repository_id = $1 AND path = $2 AND commit_sha = $3 AND NOT fork_only`, repositoryID, path, sha).Scan(&row.ID, &row.Path, &row.CommitSHA, &definition, &row.Enabled, &row.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Workflow{}, ErrWorkflowNotFound
 	}
@@ -541,7 +587,7 @@ func (s *PostgresStore) FindWorkflowByID(ctx context.Context, repositoryID, id s
 	}
 	var row Workflow
 	var definition []byte
-	err := s.db.QueryRowContext(ctx, `SELECT id::text, path, commit_sha, definition, enabled, created_at FROM workflows WHERE repository_id = $1 AND id = $2`, repositoryID, id).Scan(&row.ID, &row.Path, &row.CommitSHA, &definition, &row.Enabled, &row.CreatedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT id::text, path, commit_sha, definition, enabled, created_at FROM workflows WHERE repository_id = $1 AND id = $2 AND NOT fork_only`, repositoryID, id).Scan(&row.ID, &row.Path, &row.CommitSHA, &definition, &row.Enabled, &row.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Workflow{}, ErrWorkflowNotFound
 	}
@@ -595,6 +641,29 @@ func (s *PostgresStore) EnqueueRunRequest(ctx context.Context, request RunReques
 		return RunRequest{}, false, err
 	}
 	return s.createRun(ctx, request, inserted)
+}
+
+func (s *PostgresStore) RecordEventFailure(ctx context.Context, failure EventFailure) error {
+	if s == nil || s.db == nil {
+		return errors.New("actions database is not configured")
+	}
+	if failure.ID == "" {
+		failure.ID = uuid.NewString()
+	}
+	if failure.CreatedAt.IsZero() {
+		failure.CreatedAt = time.Now().UTC()
+	}
+	if len(failure.Payload) == 0 {
+		failure.Payload = []byte("{}")
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO workflow_event_failures
+			(id, repository_id, event_name, idempotency_key, actor_id, ref, head_sha, payload, error, created_at)
+		VALUES ($1, $2, $3, $4, NULLIF($5, '')::uuid, $6, $7, $8::jsonb, $9, $10)
+		ON CONFLICT (repository_id, event_name, idempotency_key) DO NOTHING`,
+		failure.ID, failure.RepositoryID, failure.EventName, failure.IdempotencyKey,
+		failure.ActorID, failure.Ref, failure.HeadSHA, failure.Payload, failure.Error, failure.CreatedAt)
+	return err
 }
 
 func (s *PostgresStore) createRun(ctx context.Context, request RunRequest, inserted bool) (RunRequest, bool, error) {
