@@ -3,6 +3,7 @@ package pullrequest
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -57,7 +58,7 @@ func TestPostgresCheckRuns(t *testing.T) {
 		t.Fatalf("complete same check = %+v, %v", passed, err)
 	}
 	read := GetInput{Actor: owner, RepositoryID: repo.ID, Number: pr.Number}
-	if runs, err := service.ListCheckRuns(ctx, read); err != nil || !slices.Equal(runs, []CheckRun{passed}) {
+	if runs, err := service.ListCheckRuns(ctx, read); err != nil || !reflect.DeepEqual(runs, []CheckRun{passed}) {
 		t.Fatalf("list check runs = %+v, %v", runs, err)
 	}
 	// No mergeability worker has run for this pair, so the conflict gate

@@ -430,8 +430,8 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [x] Workflow file size and job and step count caps at parse time — P5
 - [x] Run records storing the exact commit SHA the definition was read from — P5
 - [x] Disabled workflows producing no run — P5
-- [ ] Triggers: `push` with branch and path filters — P5
-- [ ] Triggers: `pull_request` with types, branches, and paths filters — P5
+- [x] Triggers: `push` with branch and path filters — P5
+- [x] Triggers: `pull_request` with types, branches, and paths filters — P5
 - [x] Triggers: `schedule` (UTC cron with a minimum interval) — P5
 - [x] Triggers: `workflow_dispatch` with typed inputs — P5
 - [x] Triggers: `repository_dispatch` with a bounded JSON payload — P5
@@ -509,9 +509,9 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] Pending deployment approval with an audited decision trail — P5
 - [ ] Environment secrets injected only after protection passes — P5
 - [ ] Expired pending deployment failing the job — P5
-- [ ] Check runs keyed by head SHA with a documented authoritative-result rule — P5
-- [ ] Stale results from a superseded head SHA ignored — P5
-- [ ] Cancelled or skipped runs reporting that state rather than success — P5
+- [x] Check runs keyed by head SHA with a documented authoritative-result rule — P5
+- [x] Stale results from a superseded head SHA ignored — P5
+- [x] Cancelled or skipped runs reporting that state rather than success — P5
 - [ ] Job isolation: no database credentials, no host paths, no runtime socket — P5
 - [ ] Egress policy with a default-deny posture and a configurable allowlist — P5
 

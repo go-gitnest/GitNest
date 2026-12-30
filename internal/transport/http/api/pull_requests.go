@@ -1351,14 +1351,16 @@ func (a *pullRequestAPI) setThreadResolution(w http.ResponseWriter, r *http.Requ
 // checkRunResponse is one check report at the current head. The name is
 // the identity a client reads; the internal row id is not exposed.
 type checkRunResponse struct {
-	Name       string  `json:"name"`
-	HeadOID    string  `json:"head_oid"`
-	Status     string  `json:"status"`
-	Conclusion *string `json:"conclusion"`
-	DetailsURL string  `json:"details_url"`
-	Required   bool    `json:"required"`
-	CreatedAt  string  `json:"created_at"`
-	UpdatedAt  string  `json:"updated_at"`
+	Name        string                        `json:"name"`
+	HeadOID     string                        `json:"head_oid"`
+	Status      string                        `json:"status"`
+	Conclusion  *string                       `json:"conclusion"`
+	DetailsURL  string                        `json:"details_url"`
+	Required    bool                          `json:"required"`
+	CreatedAt   string                        `json:"created_at"`
+	UpdatedAt   string                        `json:"updated_at"`
+	Summary     string                        `json:"summary,omitempty"`
+	Annotations []pullrequest.CheckAnnotation `json:"annotations,omitempty"`
 }
 
 func (a *pullRequestAPI) listCheckRuns(w http.ResponseWriter, r *http.Request) {
@@ -1387,6 +1389,7 @@ func (a *pullRequestAPI) listCheckRuns(w http.ResponseWriter, r *http.Request) {
 			DetailsURL: run.DetailsURL, Required: run.Required,
 			CreatedAt: formatIssueTime(run.CreatedAt),
 			UpdatedAt: formatIssueTime(run.UpdatedAt),
+			Summary:   run.Summary, Annotations: run.Annotations,
 		})
 	}
 	if link := linkHeader(r, page, hasMore); link != "" {
