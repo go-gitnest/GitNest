@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/go-gitnest/GitNest/internal/app"
@@ -148,6 +149,27 @@ func commands() []command {
 					return err
 				}
 				return app.RunWorker(ctx, cfg)
+			},
+		},
+		{
+			name:    "actions-worker",
+			summary: "dispatch leased Actions jobs to the local isolated runner",
+			run: func(ctx context.Context, args []string, _ stdio) error {
+				if len(args) > 0 {
+					return fmt.Errorf("actions-worker takes no arguments, got %q", args[0])
+				}
+				cfg, err := config.Load()
+				if err != nil {
+					return err
+				}
+				if err := configureLogging(cfg); err != nil {
+					return err
+				}
+				self, err := os.Executable()
+				if err != nil {
+					return err
+				}
+				return app.RunActionsWorker(ctx, cfg, filepath.Join(filepath.Dir(self), "gitnest-runner"))
 			},
 		},
 		{

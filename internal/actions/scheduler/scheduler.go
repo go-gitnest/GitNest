@@ -1233,13 +1233,23 @@ func (s *PostgresStore) Heartbeat(ctx context.Context, id, runnerID string, atte
 }
 
 func (s *PostgresStore) Complete(ctx context.Context, id, runnerID string, attempt int, state State, message string, now time.Time) error {
+	return s.complete(ctx, id, runnerID, attempt, state, message, "", now)
+}
+
+// CompleteExecution records the runner's conclusion alongside the scheduler's
+// dependency state, under the same lease check.
+func (s *PostgresStore) CompleteExecution(ctx context.Context, job Job, state State, message, conclusion string, now time.Time) error {
+	return s.complete(ctx, job.ID, job.RunnerID, job.Attempt, state, message, conclusion, now)
+}
+
+func (s *PostgresStore) complete(ctx context.Context, id, runnerID string, attempt int, state State, message, conclusion string, now time.Time) error {
 	if s == nil || s.db == nil {
 		return ErrStoreNotConfigured
 	}
 	if !state.Terminal() {
 		return fmt.Errorf("%w: completion state %q is not terminal", ErrInvalidJob, state)
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE workflow_jobs SET state = $4, error = $5, completed_at = $6, lease_expires_at = NULL, heartbeat_at = NULL, runner_id = '' WHERE id = $1 AND state = 'in_progress' AND runner_id = $2 AND attempt = $3 AND lease_expires_at > $6`, id, runnerID, attempt, string(state), message, now.UTC())
+	result, err := s.db.ExecContext(ctx, `UPDATE workflow_jobs SET state = $4, error = $5, completed_at = $6, execution_conclusion = $7, lease_expires_at = NULL, heartbeat_at = NULL, runner_id = '' WHERE id = $1 AND state = 'in_progress' AND runner_id = $2 AND attempt = $3 AND lease_expires_at > $6`, id, runnerID, attempt, string(state), message, now.UTC(), conclusion)
 	if err != nil {
 		return err
 	}

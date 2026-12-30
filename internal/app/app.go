@@ -35,6 +35,7 @@ import (
 	"github.com/go-gitnest/GitNest/internal/reactions"
 	"github.com/go-gitnest/GitNest/internal/references"
 	"github.com/go-gitnest/GitNest/internal/repository"
+	"github.com/go-gitnest/GitNest/internal/runner"
 	"github.com/go-gitnest/GitNest/internal/transport/http/api"
 	githttp "github.com/go-gitnest/GitNest/internal/transport/http/git"
 	"github.com/go-gitnest/GitNest/internal/transport/http/middleware"
@@ -67,6 +68,22 @@ type App struct {
 // New constructs the application root from validated configuration.
 func New(cfg config.Config) *App {
 	return &App{config: cfg}
+}
+
+// RunActionsWorker wires the separate Actions control process. The runner
+// subprocess receives only the assignment of its current job.
+func RunActionsWorker(ctx context.Context, cfg config.Config, executable string) error {
+	process := runner.NewProcess(executable)
+	if err := process.Check(ctx); err != nil {
+		return err
+	}
+	db, err := postgres.Open(ctx, cfg.DatabaseURL, DatabaseSettings(cfg))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	secrets := actions.NewSecretServiceWithInstanceKey(actions.NewPostgresActionSecretStore(db.DB), cfg.SecretKey)
+	return actions.NewJobWorker(db.DB, secrets, process).Run(ctx)
 }
 
 // Run opens the dependencies, serves HTTP, and blocks until ctx is cancelled or
@@ -188,6 +205,7 @@ func (a *App) Run(ctx context.Context) error {
 	actionTokens := actions.NewWorkflowTokenService(actions.NewPostgresWorkflowTokenStore(db.DB))
 	actionService := actions.NewService(actions.NewPostgresStore(db.DB)).WithWorkflowTokens(actionTokens)
 	api.RegisterActions(mux, accounts, owners, repositories, actionService)
+	api.RegisterActionLogs(mux, accounts, owners, repositories, actions.NewLogService(actions.NewPostgresLogStore(db.DB), repositories))
 	actionSecrets := actions.NewSecretServiceWithInstanceKey(actions.NewPostgresActionSecretStore(db.DB), a.config.SecretKey).
 		WithAuthorization(repositories, organizationService)
 	api.RegisterActionSecrets(mux, accounts, owners, repositories, actionSecrets)

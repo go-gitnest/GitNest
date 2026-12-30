@@ -980,6 +980,11 @@ func (e *Evaluator) hashFiles(args []any) (string, error) {
 	if err != nil {
 		return "", ErrWorkspace
 	}
+	workspace, err := os.OpenRoot(root)
+	if err != nil {
+		return "", ErrWorkspace
+	}
+	defer workspace.Close()
 	patterns := make([]string, 0, len(args))
 	for _, arg := range args {
 		pattern := filepath.ToSlash(strings.TrimSpace(fmt.Sprint(arg)))
@@ -1031,6 +1036,10 @@ func (e *Evaluator) hashFiles(args []any) (string, error) {
 			}
 		}
 		if matched {
+			info, err := workspace.Stat(filepath.FromSlash(rel))
+			if err != nil || !info.Mode().IsRegular() {
+				return nil
+			}
 			entries = append(entries, rel)
 			if len(entries) > limits.MaxFiles {
 				return ErrHashFilesLimit
@@ -1047,8 +1056,7 @@ func (e *Evaluator) hashFiles(args []any) (string, error) {
 	hash := sha256.New()
 	var bytesRead int64
 	for _, rel := range entries {
-		path := filepath.Join(root, filepath.FromSlash(rel))
-		file, err := os.Open(path)
+		file, err := workspace.Open(filepath.FromSlash(rel))
 		if err != nil {
 			return "", ErrWorkspace
 		}

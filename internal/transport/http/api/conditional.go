@@ -19,6 +19,9 @@ func ConditionalMiddleware(next http.Handler) http.Handler {
 		}
 		buffered := newConditionalWriter(w)
 		next.ServeHTTP(buffered, r)
+		if buffered.logContent {
+			return
+		}
 		body := buffered.body.Bytes()
 		etag := buffered.Header().Get("ETag")
 		if etag == "" {
@@ -55,10 +58,11 @@ func modifiedFromHeader(r *http.Request, lastModified string) bool {
 }
 
 type conditionalWriter struct {
-	target http.ResponseWriter
-	header http.Header
-	body   bytes.Buffer
-	status int
+	target     http.ResponseWriter
+	header     http.Header
+	body       bytes.Buffer
+	status     int
+	logContent bool
 }
 
 func newConditionalWriter(target http.ResponseWriter) *conditionalWriter {
