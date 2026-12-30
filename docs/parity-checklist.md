@@ -452,12 +452,12 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [x] Secret masking including base64, multi-line, and JSON-escaped forms — P5
 - [x] Matrix with `include` and `exclude` and a hard expansion cap — P5
 - [x] Matrix values validated to contain no secret material — P5
-- [ ] `run` steps with explicit working directory and environment precedence — P5
-- [ ] Shells: bash, sh, pwsh, and python with parse-time rejection of others — P5
-- [ ] Per-step and per-job timeouts with process-tree termination — P5
-- [ ] `continue-on-error` and `if` conditions — P5
-- [ ] Step output capture through `GITHUB_OUTPUT` — P5
-- [ ] Environment variable files `GITHUB_ENV`, `GITHUB_PATH`, and `GITHUB_STEP_SUMMARY` — P5
+- [x] `run` steps with explicit working directory and environment precedence — P5
+- [x] Shells: bash, sh, pwsh, and python with parse-time rejection of others — P5
+- [x] Per-step and per-job timeouts with process-tree termination — P5
+- [x] `continue-on-error` and `if` conditions — P5
+- [x] Step output capture through `GITHUB_OUTPUT` — P5
+- [x] Environment variable files `GITHUB_ENV`, `GITHUB_PATH`, and `GITHUB_STEP_SUMMARY` — P5
 - [ ] JavaScript actions executed in a bundled runtime — P5
 - [ ] Docker actions executed through the container adapter — P5
 - [ ] Action resolution from a local path or a full-SHA-pinned remote reference — P5
@@ -479,12 +479,12 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] Cache size caps with LRU eviction — P5
 - [ ] Artifacts with a name, retention days, and a size cap — P5
 - [ ] Scheduled prune job for expired artifacts and evicted caches — P5
-- [ ] Logs written per step with recorded boundaries — P5
-- [ ] Live log streaming with bounded memory per job — P5
-- [ ] Log search within a job with step filtering — P5
-- [ ] Log size cap with a visible truncation marker — P5
+- [x] Logs written per step with recorded boundaries — P5
+- [x] Live log streaming with bounded memory per job — P5
+- [x] Log search within a job with step filtering — P5
+- [x] Log size cap with a visible truncation marker — P5
 - [ ] Log retention tied to the run — P5
-- [ ] Logs masked before storage, not only before streaming — P5
+- [x] Logs masked before storage, not only before streaming — P5
 
 ### Runs, runners, and secrets (P5)
 

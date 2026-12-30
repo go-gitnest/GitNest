@@ -33,8 +33,9 @@ const (
 	// MaxFileBytes bounds one workflow before YAML parsing starts.
 	MaxFileBytes = 1 << 20
 	// MaxJobs and MaxStepsPerJob bound the graph stored for one workflow.
-	MaxJobs        = 100
-	MaxStepsPerJob = 100
+	MaxJobs           = 100
+	MaxStepsPerJob    = 100
+	MaxTimeoutMinutes = 360
 	// MaxInputs and MaxSchedules keep dispatch and schedule validation bounded.
 	MaxInputs    = 50
 	MaxSchedules = 20
@@ -61,6 +62,7 @@ var (
 	ErrPayloadTooLarge        = errors.New("repository_dispatch payload is too large")
 	ErrInvalidPayload         = errors.New("repository_dispatch payload must be a JSON object")
 	ErrInvalidSchedule        = errors.New("workflow schedule is invalid")
+	ErrUnsupportedShell       = errors.New("workflow shell is unsupported")
 	ErrUnknownNeed            = errors.New("workflow job needs an unknown job")
 	ErrJobCycle               = errors.New("workflow jobs contain a dependency cycle")
 	ErrMatrixSecret           = errors.New("workflow matrix may not use the secrets context")
@@ -69,6 +71,27 @@ var (
 	ErrMatrixJobLimitExceeded = ErrMatrixJobLimit
 	ErrMatrixSecretSource     = ErrMatrixSecret
 )
+
+// Supported shells are intentionally a small, explicit allowlist. pwsh is
+// accepted during workflow admission so a runner can report a useful runtime
+// conclusion when PowerShell is not installed.
+var supportedShells = map[string]bool{
+	"bash": true, "sh": true, "python": true, "python3": true, "pwsh": true,
+}
+
+// ValidateShell accepts the shell executable forms used by workflow authors.
+// A {0} placeholder is retained for compatibility with GitHub's shell syntax.
+func ValidateShell(value string) error {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	fields := strings.Fields(value)
+	if !supportedShells[fields[0]] {
+		return fmt.Errorf("%w: %q", ErrUnsupportedShell, value)
+	}
+	return nil
+}
 
 var matrixSecretReference = regexp.MustCompile(`(?i)(^|[^a-z0-9_])secrets\s*(?:\.|\[)`)
 
@@ -410,6 +433,23 @@ func ParseWithLimits(data []byte, limits Limits) (Definition, error) {
 		if err := ValidateMatrix(job.Strategy.Matrix); err != nil {
 			return Definition{}, fmt.Errorf("%w in job %q", err, id)
 		}
+		if err := ValidateShell(job.Defaults.Run.Shell); err != nil {
+			return Definition{}, fmt.Errorf("%w in job %q: %v", err, id, err)
+		}
+		if job.TimeoutMinutes < 0 || job.TimeoutMinutes > MaxTimeoutMinutes {
+			return Definition{}, fmt.Errorf("%w: invalid timeout-minutes in job %q", ErrInvalidWorkflow, id)
+		}
+		for index, step := range job.Steps {
+			if err := ValidateShell(step.Shell); err != nil {
+				return Definition{}, fmt.Errorf("%w in job %q step %d: %v", err, id, index+1, err)
+			}
+			if step.TimeoutMinutes < 0 || step.TimeoutMinutes > MaxTimeoutMinutes {
+				return Definition{}, fmt.Errorf("%w: invalid timeout-minutes in job %q step %d", ErrInvalidWorkflow, id, index+1)
+			}
+		}
+	}
+	if err := ValidateShell(definition.Defaults.Run.Shell); err != nil {
+		return Definition{}, err
 	}
 	if err := validateJobGraph(definition.Jobs); err != nil {
 		return Definition{}, err

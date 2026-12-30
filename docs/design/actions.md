@@ -84,3 +84,40 @@ fork pull requests get a read-only token and no secrets at all, regardless
 of what the workflow asks for. Credential delivery to the runner and
 environment-approval gating of environment secrets arrive with the
 executor (W5.6/W5.15).
+
+## Step execution and logs (W5.6, W5.11)
+
+Execution never happens in the web process. `gitnest actions-worker`
+claims leased jobs and hands each to a separate runner process
+(`gitnest-runner`) over a narrow boundary: the runner receives the job
+definition and its workspace, never database credentials, the instance
+secret key, or host paths beyond the workspace, and it refuses to run
+when its isolation probe fails. Fork pull-request runs receive no
+repository secrets.
+
+`run` steps execute in order with an explicit working directory that
+must stay inside the job workspace. Environment precedence is workflow
+< job < step < runtime-provided (`GITHUB_*` basics plus the
+`GITHUB_OUTPUT`/`GITHUB_ENV`/`GITHUB_PATH`/`GITHUB_STEP_SUMMARY`
+files); the caller environment is not inherited beyond an explicit
+allowlist. Shells are bash, sh, and python, with pwsh accepted by the
+parser and failing distinctly when unavailable; other shells are
+rejected at parse time. Per-step and per-job timeouts terminate and
+reap the whole process tree with a distinct timeout conclusion.
+`continue-on-error` and `if` conditions use the expression evaluator; a
+failing `if` expression fails the step rather than reading as false.
+Step outputs written to `GITHUB_OUTPUT` are visible to later steps
+through the `steps` context. `uses` steps fail with a clear
+not-yet-supported conclusion until W5.7 lands.
+
+Logs are stored per step as bounded chunks with recorded step
+boundaries, masked before storage (every resolved secret is registered
+with the masker before any output is persisted), and capped per job at
+50 MiB with an explicit truncation marker in both the body and the API
+response. The API serves completed-job log reads, live streaming for a
+running job with a bounded per-job buffer (a slow or disconnecting
+client cannot grow server memory), and search within a job log with
+step filtering that returns step boundaries. Authorization goes
+through the repository permission service: no read access returns the
+same not-found as a private repository, and no log read path crosses
+jobs. Log retention tied to the run is deferred.
