@@ -285,6 +285,48 @@ const (
 	IDAppTabPullRequests = "app.tab.pull_requests"
 	IDAppTabSettings     = "app.tab.settings"
 
+	// The diff viewer surface. The status identifiers mirror git's raw
+	// change-type letters and the summary identifiers mirror the client's
+	// summary kinds; both are derived by the client
+	// (`app.diff.status.${changeType}`, `app.diff.summary.${summary}`), so
+	// every value either side can produce needs an entry here or the raw
+	// identifier renders into the page.
+	IDAppDiffViewMode           = "app.diff.view_mode"
+	IDAppDiffViewUnified        = "app.diff.view_unified"
+	IDAppDiffViewSplit          = "app.diff.view_split"
+	IDAppDiffViewedProgress     = "app.diff.viewed_progress"
+	IDAppDiffKeyboardHint       = "app.diff.keyboard_hint"
+	IDAppDiffTruncatedResult    = "app.diff.truncated_result"
+	IDAppDiffFiles              = "app.diff.files"
+	IDAppDiffNoFiles            = "app.diff.no_files"
+	IDAppDiffViewed             = "app.diff.viewed"
+	IDAppDiffExpandFile         = "app.diff.expand_file"
+	IDAppDiffCollapseFile       = "app.diff.collapse_file"
+	IDAppDiffStatusAdded        = "app.diff.status.A"
+	IDAppDiffStatusModified     = "app.diff.status.M"
+	IDAppDiffStatusDeleted      = "app.diff.status.D"
+	IDAppDiffStatusRenamed      = "app.diff.status.R"
+	IDAppDiffStatusCopied       = "app.diff.status.C"
+	IDAppDiffStatusTypeChanged  = "app.diff.status.T"
+	IDAppDiffStatusUnmerged     = "app.diff.status.U"
+	IDAppDiffRenameSimilarity   = "app.diff.rename_similarity"
+	IDAppDiffModeChange         = "app.diff.mode_change"
+	IDAppDiffSummaryBinary      = "app.diff.summary.binary"
+	IDAppDiffSummarySubmodule   = "app.diff.summary.submodule"
+	IDAppDiffSummarySymlink     = "app.diff.summary.symlink"
+	IDAppDiffSummaryTruncated   = "app.diff.summary.truncated"
+	IDAppDiffSummaryModeOnly    = "app.diff.summary.mode-only"
+	IDAppDiffSummaryEmpty       = "app.diff.summary.empty"
+	IDAppDiffSummaryLarge       = "app.diff.summary.large"
+	IDAppDiffExpandContext      = "app.diff.expand_context"
+	IDAppDiffWhitespaceOnly     = "app.diff.whitespace_only"
+	IDAppDiffNoNewline          = "app.diff.no_newline"
+	IDAppDiffShowingFiles       = "app.diff.showing_files"
+	IDAppDiffLoadMoreFiles      = "app.diff.load_more_files"
+	IDAppDiffLoadPatch          = "app.diff.load_patch"
+	IDAppDiffLoadPatchRequested = "app.diff.load_patch_requested"
+	IDAppDiffTruncatedBadge     = "app.diff.truncated_badge"
+
 	// The repository settings surface.
 	IDAppSettingsTitle             = "app.settings.title"
 	IDAppSettingsVisibility        = "app.settings.visibility"
@@ -610,6 +652,42 @@ var enUS = map[string]string{
 	IDAppTabIssues:       "Issues",
 	IDAppTabPullRequests: "Pull requests",
 	IDAppTabSettings:     "Settings",
+
+	IDAppDiffViewMode:           "Diff view",
+	IDAppDiffViewUnified:        "Unified",
+	IDAppDiffViewSplit:          "Split",
+	IDAppDiffViewedProgress:     "%s of %s files viewed",
+	IDAppDiffKeyboardHint:       "Press j and k to move between files.",
+	IDAppDiffTruncatedResult:    "This diff was truncated; not every change is shown.",
+	IDAppDiffFiles:              "Changed files",
+	IDAppDiffNoFiles:            "No files changed.",
+	IDAppDiffViewed:             "Viewed",
+	IDAppDiffExpandFile:         "Expand %s",
+	IDAppDiffCollapseFile:       "Collapse %s",
+	IDAppDiffStatusAdded:        "Added",
+	IDAppDiffStatusModified:     "Modified",
+	IDAppDiffStatusDeleted:      "Deleted",
+	IDAppDiffStatusRenamed:      "Renamed",
+	IDAppDiffStatusCopied:       "Copied",
+	IDAppDiffStatusTypeChanged:  "Type changed",
+	IDAppDiffStatusUnmerged:     "Unmerged",
+	IDAppDiffRenameSimilarity:   "%s% similar",
+	IDAppDiffModeChange:         "Mode %s to %s",
+	IDAppDiffSummaryBinary:      "Binary file not shown.",
+	IDAppDiffSummarySubmodule:   "Submodule change not shown.",
+	IDAppDiffSummarySymlink:     "Symlink change not shown.",
+	IDAppDiffSummaryTruncated:   "This file is too large to show.",
+	IDAppDiffSummaryModeOnly:    "Only the file mode changed.",
+	IDAppDiffSummaryEmpty:       "No textual changes.",
+	IDAppDiffSummaryLarge:       "This file is large, so its patch is not shown yet.",
+	IDAppDiffExpandContext:      "Show %s hidden lines",
+	IDAppDiffWhitespaceOnly:     "Whitespace only",
+	IDAppDiffNoNewline:          "No newline at end of file",
+	IDAppDiffShowingFiles:       "Showing %s of %s files",
+	IDAppDiffLoadMoreFiles:      "Load more files",
+	IDAppDiffLoadPatch:          "Load patch for %s",
+	IDAppDiffLoadPatchRequested: "Patch requested for %s",
+	IDAppDiffTruncatedBadge:     "Truncated",
 
 	IDAppSettingsTitle:             "Settings for %s",
 	IDAppSettingsVisibility:        "Visibility",
