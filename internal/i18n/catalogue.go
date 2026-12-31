@@ -270,6 +270,21 @@ const (
 	IDAppErrorGeneric         = "app.error.generic"
 	IDAppErrorNetwork         = "app.error.network"
 
+	// The theme picker in the shell header, present on every interactive
+	// surface. The option identifiers mirror the theme registry's names with
+	// the hyphen written as an underscore, which is how the client derives
+	// them (`app.theme.${name.replace('-', '_')}`).
+	IDAppThemeLabel      = "app.theme.label"
+	IDAppThemeGitHub     = "app.theme.github"
+	IDAppThemeGitHubDark = "app.theme.github_dark"
+	IDAppThemeSystem     = "app.theme.system"
+
+	// The repository tabs the shell draws above a repository surface.
+	IDAppTabCode         = "app.tab.code"
+	IDAppTabIssues       = "app.tab.issues"
+	IDAppTabPullRequests = "app.tab.pull_requests"
+	IDAppTabSettings     = "app.tab.settings"
+
 	// The repository settings surface.
 	IDAppSettingsTitle             = "app.settings.title"
 	IDAppSettingsVisibility        = "app.settings.visibility"
@@ -585,6 +600,16 @@ var enUS = map[string]string{
 	IDAppSignInNeeded:         "Sign in to create a repository.",
 	IDAppErrorGeneric:         "Something went wrong. Try again.",
 	IDAppErrorNetwork:         "The server could not be reached.",
+
+	IDAppThemeLabel:      "Theme",
+	IDAppThemeGitHub:     "GitHub",
+	IDAppThemeGitHubDark: "GitHub Dark",
+	IDAppThemeSystem:     "System",
+
+	IDAppTabCode:         "Code",
+	IDAppTabIssues:       "Issues",
+	IDAppTabPullRequests: "Pull requests",
+	IDAppTabSettings:     "Settings",
 
 	IDAppSettingsTitle:             "Settings for %s",
 	IDAppSettingsVisibility:        "Visibility",

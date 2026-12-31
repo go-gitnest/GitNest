@@ -76,10 +76,10 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --background: #0d1117;
-    --surface: #151b23;
-    --foreground: #e6edf3;
+    --surface: #161b22;
+    --foreground: #f0f6fc;
     --muted: #9198a1;
-    --border: #3d444d;
+    --border: #30363d;
     --accent: #4493f8;
     --danger: #f85149;
   }
@@ -101,10 +101,10 @@
 [data-theme="dark"] {
   color-scheme: dark;
   --background: #0d1117;
-  --surface: #151b23;
-  --foreground: #e6edf3;
+  --surface: #161b22;
+  --foreground: #f0f6fc;
   --muted: #9198a1;
-  --border: #3d444d;
+  --border: #30363d;
   --accent: #4493f8;
   --danger: #f85149;
 }
