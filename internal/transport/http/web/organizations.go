@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/go-gitnest/GitNest/internal/i18n"
 	"github.com/go-gitnest/GitNest/internal/organizations"
 	"github.com/go-gitnest/GitNest/internal/repository"
 )
@@ -65,7 +66,7 @@ func (h *Handler) organizationMembers(w http.ResponseWriter, r *http.Request) {
 		c.notFound()
 		return
 	}
-	data := &organizationPage{page: &page{Title: org.DisplayName + " people", Locale: c.catalogue().Locale(), StyleSheets: h.static.versioned()}, Organization: org, Members: members, Search: r.URL.Query().Get("query")}
+	data := &organizationPage{page: &page{Title: c.catalogue().T(i18n.IDOrganizationPeopleTitle, org.DisplayName), Locale: c.catalogue().Locale(), StyleSheets: h.static.versioned()}, Organization: org, Members: members, Search: r.URL.Query().Get("query")}
 	h.renderOrganization(w, r, data)
 }
 
@@ -81,7 +82,7 @@ func (h *Handler) organizationNew(w http.ResponseWriter, r *http.Request) {
 		c.unavailable()
 		return
 	}
-	data := &organizationPage{page: &page{Title: "Create organization", Locale: c.catalogue().Locale(), StyleSheets: h.static.versioned()}, Error: ""}
+	data := &organizationPage{page: &page{Title: c.catalogue().T(i18n.IDOrganizationCreateTitle), Locale: c.catalogue().Locale(), StyleSheets: h.static.versioned()}, Error: ""}
 	data.Members = []organizations.Member{{Username: form.CSRF}}
 	c.render("organization_new.html", data)
 }

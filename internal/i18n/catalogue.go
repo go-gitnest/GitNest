@@ -67,6 +67,7 @@ const (
 	IDOrganizationRepositories   = "organization.repositories"
 	IDOrganizationNoRepositories = "organization.no_repositories"
 	IDOrganizationMembers        = "organization.members"
+	IDOrganizationPeopleTitle    = "organization.people_title"
 	IDOrganizationCreateTitle    = "organization.create.title"
 	IDOrganizationCreateLogin    = "organization.create.login"
 	IDOrganizationCreateName     = "organization.create.name"
@@ -420,6 +421,7 @@ var enUS = map[string]string{
 	IDOrganizationRepositories:              "Repositories",
 	IDOrganizationNoRepositories:            "No repositories",
 	IDOrganizationMembers:                   "Members",
+	IDOrganizationPeopleTitle:               "%s people",
 	IDOrganizationCreateTitle:               "Create organization",
 	IDOrganizationCreateLogin:               "Login",
 	IDOrganizationCreateName:                "Name",
