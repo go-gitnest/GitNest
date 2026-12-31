@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/go-gitnest/GitNest/internal/activity"
+	"github.com/go-gitnest/GitNest/internal/i18n"
 	"github.com/go-gitnest/GitNest/internal/organizations"
 	"github.com/go-gitnest/GitNest/internal/repository"
 )
@@ -112,7 +113,7 @@ func (h *Handler) organizationEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := &organizationEventsPage{
-		page:         &page{Title: org.DisplayName + " activity", Locale: c.catalogue().Locale(), NoIndex: true, StyleSheets: h.static.versioned()},
+		page:         &page{Title: c.catalogue().T(i18n.IDActivityHeading, org.DisplayName), Locale: c.catalogue().Locale(), NoIndex: true, StyleSheets: h.static.versioned()},
 		Organization: org, Events: activityViews(found.Events),
 	}
 	if pageNum > 1 {
