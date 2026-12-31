@@ -457,6 +457,7 @@ var enUS = map[string]string{
 	"notifications.event.issue.closed":      "Issue closed",
 	"notifications.event.issue.reopened":    "Issue reopened",
 	"notifications.event.issue.transferred": "Issue transferred",
+	"notifications.event.issue.assigned":    "Issue assigned",
 	"notifications.event.comment.created":   "New comment",
 	"notifications.event.issue.mentioned":   "Mention added to issue",
 	"notifications.event.comment.mentioned": "Mention added to comment",
