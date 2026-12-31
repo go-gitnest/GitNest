@@ -175,13 +175,18 @@ func TestBootPayloadCarriesTheSessionAndTheCatalogue(t *testing.T) {
 		}
 	}
 
-	// The settings surface also draws the repository tabs above it.
+	// The settings surface also draws the repository tabs above it, and an
+	// anonymous reader (this request carries no session) gets the sign-in
+	// form above it, so both sets of strings ride along.
 	recorder = httptest.NewRecorder()
 	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/alice/my-repo/settings", nil))
 	settingsMessages, _ := bootFrom(t, recorder.Body.String())["messages"].(map[string]any)
 	for _, id := range []string{
 		i18n.IDAppTabCode, i18n.IDAppTabIssues,
 		i18n.IDAppTabPullRequests, i18n.IDAppTabSettings,
+		i18n.IDAppSignInTitle, i18n.IDAppSignInLogin,
+		i18n.IDAppSignInPassword, i18n.IDAppSignInSubmit,
+		i18n.IDAppSignInWorking,
 	} {
 		if settingsMessages[id] != i18n.Default().T(id) {
 			t.Errorf("the settings boot payload carries %q as %v, want the catalogue message", id, settingsMessages[id])

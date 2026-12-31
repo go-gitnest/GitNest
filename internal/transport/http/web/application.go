@@ -360,6 +360,14 @@ func shellMessages(catalogue *i18n.Catalogue, area string) map[string]string {
 			i18n.IDRoleRead,
 			i18n.IDRoleWrite,
 			i18n.IDRoleAdmin,
+			// An anonymous reader gets the sign-in form above this surface,
+			// as on the create surface, so its strings ride along too;
+			// without them the form renders its identifiers.
+			i18n.IDAppSignInTitle,
+			i18n.IDAppSignInLogin,
+			i18n.IDAppSignInPassword,
+			i18n.IDAppSignInSubmit,
+			i18n.IDAppSignInWorking,
 		)
 	case AreaCreate:
 		identifiers = append(identifiers,
