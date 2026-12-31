@@ -316,6 +316,11 @@ func shellMessages(catalogue *i18n.Catalogue, area string) map[string]string {
 		i18n.IDAppSignInNeeded,
 		i18n.IDAppErrorGeneric,
 		i18n.IDAppErrorNetwork,
+		// The theme picker sits in the shell header, so every area renders it.
+		i18n.IDAppThemeLabel,
+		i18n.IDAppThemeGitHub,
+		i18n.IDAppThemeGitHubDark,
+		i18n.IDAppThemeSystem,
 		i18n.IDNavSkipToContent,
 		i18n.IDNavRepositories,
 	}
@@ -323,6 +328,11 @@ func shellMessages(catalogue *i18n.Catalogue, area string) map[string]string {
 	switch area {
 	case AreaSettings:
 		identifiers = append(identifiers,
+			// The repository tabs the shell draws above this surface.
+			i18n.IDAppTabCode,
+			i18n.IDAppTabIssues,
+			i18n.IDAppTabPullRequests,
+			i18n.IDAppTabSettings,
 			i18n.IDAppSettingsTitle,
 			i18n.IDAppSettingsVisibility,
 			i18n.IDAppSettingsVisibilityHint,

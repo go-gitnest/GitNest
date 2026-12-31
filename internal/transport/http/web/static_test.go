@@ -237,18 +237,37 @@ func TestTheTokensMatchTheInteractiveSurfaces(t *testing.T) {
 
 	// Every colour token the read surfaces use must have the same value in the app's
 	// light theme, so switching surfaces does not change the palette.
+	assertTokensAgree(t, "light", readTokens, appTokens)
+
+	// The same holds for the dark theme. It was not compared when the check was
+	// written, and the two dark palettes drifted apart unnoticed — the read
+	// surfaces kept an older surface, foreground, and border while the app moved
+	// to the current ones.
+	readDark := tokensInBlock(t, readStylesheetSource(t), `[data-theme="dark"] {`, "}")
+	appDark := tokensInBlock(t, appStylesheetSource(t), `:root[data-theme="github-dark"],`, "}")
+	if len(readDark) == 0 || len(appDark) == 0 {
+		t.Fatalf("could not read the dark token blocks: read=%d app=%d", len(readDark), len(appDark))
+	}
+	assertTokensAgree(t, "dark", readDark, appDark)
+}
+
+// assertTokensAgree checks that every colour token the read surfaces declare in
+// one theme carries the same value in the interactive surfaces' theme.
+func assertTokensAgree(t *testing.T, theme string, readTokens, appTokens map[string]string) {
+	t.Helper()
 	for name, value := range readTokens {
 		if !strings.HasPrefix(value, "#") && !strings.HasPrefix(value, "rgb") {
 			continue
 		}
 		appValue, found := appTokens[name]
 		if !found {
-			t.Errorf("the read surfaces declare %s and the interactive surfaces do not; "+
-				"the two have drifted into different token sets", name)
+			t.Errorf("the read surfaces declare %s in the %s theme and the interactive surfaces do not; "+
+				"the two have drifted into different token sets", name, theme)
 			continue
 		}
 		if appValue != value {
-			t.Errorf("%s is %q on the read surfaces and %q in the interactive surfaces", name, value, appValue)
+			t.Errorf("%s in the %s theme is %q on the read surfaces and %q in the interactive surfaces",
+				name, theme, value, appValue)
 		}
 	}
 }

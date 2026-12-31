@@ -164,6 +164,30 @@ func TestBootPayloadCarriesTheSessionAndTheCatalogue(t *testing.T) {
 		}
 	}
 
+	// The theme picker is in the shell header on every area, so its strings ride
+	// along here; without them the picker renders its identifiers.
+	for _, id := range []string{
+		i18n.IDAppThemeLabel, i18n.IDAppThemeGitHub,
+		i18n.IDAppThemeGitHubDark, i18n.IDAppThemeSystem,
+	} {
+		if messages[id] != i18n.Default().T(id) {
+			t.Errorf("the boot payload carries %q as %v, want the catalogue message", id, messages[id])
+		}
+	}
+
+	// The settings surface also draws the repository tabs above it.
+	recorder = httptest.NewRecorder()
+	mux.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/alice/my-repo/settings", nil))
+	settingsMessages, _ := bootFrom(t, recorder.Body.String())["messages"].(map[string]any)
+	for _, id := range []string{
+		i18n.IDAppTabCode, i18n.IDAppTabIssues,
+		i18n.IDAppTabPullRequests, i18n.IDAppTabSettings,
+	} {
+		if settingsMessages[id] != i18n.Default().T(id) {
+			t.Errorf("the settings boot payload carries %q as %v, want the catalogue message", id, settingsMessages[id])
+		}
+	}
+
 	// The session token must not travel: the cookie is HttpOnly so a script
 	// cannot read it, and putting it in the payload would undo that.
 	if strings.Contains(recorder.Body.String(), "a-session") {
