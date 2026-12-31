@@ -5,8 +5,8 @@
   {{ if .Organization.Bio }}<p>{{ .Organization.Bio }}</p>{{ end }}
   {{ if .Organization.Location }}<p>{{ .Organization.Location }}</p>{{ end }}
   {{ if .Organization.Website }}<p><a href="{{ .Organization.Website }}">{{ .Organization.Website }}</a></p>{{ end }}
-  <h2>Repositories</h2>
-  <ul>{{ range .Repositories }}<li><a href="{{ .Href }}">{{ .Name }}</a>{{ if .Description }} — {{ .Description }}{{ end }}</li>{{ else }}<li>No repositories</li>{{ end }}</ul>
-  {{ if .Members }}<h2>Members</h2><ul>{{ range .Members }}<li>{{ .Username }} ({{ .Role }})</li>{{ end }}</ul>{{ end }}
+  <h2>{{ T "organization.repositories" }}</h2>
+  <ul>{{ range .Repositories }}<li><a href="{{ .Href }}">{{ .Name }}</a>{{ if .Description }} — {{ .Description }}{{ end }}</li>{{ else }}<li>{{ T "organization.no_repositories" }}</li>{{ end }}</ul>
+  {{ if .Members }}<h2>{{ T "organization.members" }}</h2><ul>{{ range .Members }}<li>{{ .Username }} ({{ .Role }})</li>{{ end }}</ul>{{ end }}
 </article>
 {{ end }}

@@ -54,6 +54,26 @@ const (
 	IDSSHKeysInvalidTitle      = "ssh_keys.invalid_title"
 	IDSSHKeysDuplicate         = "ssh_keys.duplicate"
 
+	IDActivityHeading = "activity.heading"
+	IDActivityBy      = "activity.by"
+	IDActivityEmpty   = "activity.empty"
+	IDActivityNewer   = "activity.newer"
+	IDActivityOlder   = "activity.older"
+
+	IDForksHeading = "forks.heading"
+	IDForksEmpty   = "forks.empty"
+	IDForksMore    = "forks.more"
+
+	IDOrganizationRepositories   = "organization.repositories"
+	IDOrganizationNoRepositories = "organization.no_repositories"
+	IDOrganizationMembers        = "organization.members"
+	IDOrganizationCreateTitle    = "organization.create.title"
+	IDOrganizationCreateLogin    = "organization.create.login"
+	IDOrganizationCreateName     = "organization.create.name"
+	IDOrganizationCreateBio      = "organization.create.bio"
+	IDOrganizationCreateLocation = "organization.create.location"
+	IDOrganizationCreateWebsite  = "organization.create.website"
+
 	IDRepoVisibilityPrivate = "repo.visibility.private"
 	IDRepoVisibilityPublic  = "repo.visibility.public"
 	IDRepoNoDescription     = "repo.no_description"
@@ -389,6 +409,23 @@ var enUS = map[string]string{
 	IDSSHKeysInvalidKey:                     "Enter one SSH public key in OpenSSH format.",
 	IDSSHKeysInvalidTitle:                   "Enter a title between 1 and 100 characters.",
 	IDSSHKeysDuplicate:                      "This SSH key is already registered.",
+	IDActivityHeading:                       "%s activity",
+	IDActivityBy:                            "by %s",
+	IDActivityEmpty:                         "No activity",
+	IDActivityNewer:                         "Newer activity",
+	IDActivityOlder:                         "Older activity",
+	IDForksHeading:                          "Forks of %s",
+	IDForksEmpty:                            "No forks",
+	IDForksMore:                             "More forks",
+	IDOrganizationRepositories:              "Repositories",
+	IDOrganizationNoRepositories:            "No repositories",
+	IDOrganizationMembers:                   "Members",
+	IDOrganizationCreateTitle:               "Create organization",
+	IDOrganizationCreateLogin:               "Login",
+	IDOrganizationCreateName:                "Name",
+	IDOrganizationCreateBio:                 "Bio",
+	IDOrganizationCreateLocation:            "Location",
+	IDOrganizationCreateWebsite:             "Website",
 	"ssh_keys.title":                        "Title",
 	"ssh_keys.public_key":                   "Public key",
 	"ssh_keys.add":                          "Add SSH key",

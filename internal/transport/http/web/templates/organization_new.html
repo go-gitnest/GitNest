@@ -1,15 +1,15 @@
 {{ define "content" }}
 <article>
-  <h1>Create organization</h1>
+  <h1>{{ T "organization.create.title" }}</h1>
   {{ if .Error }}<p role="alert">{{ .Error }}</p>{{ end }}
   <form method="post" action="/organizations/new">
     <input type="hidden" name="csrf_token" value="{{ if .Members }}{{ (index .Members 0).Username }}{{ end }}">
-    <label>Login <input name="login" required></label>
-    <label>Name <input name="name"></label>
-    <label>Bio <textarea name="bio"></textarea></label>
-    <label>Location <input name="location"></label>
-    <label>Website <input name="website" type="url"></label>
-    <button type="submit">Create organization</button>
+    <label>{{ T "organization.create.login" }} <input name="login" required></label>
+    <label>{{ T "organization.create.name" }} <input name="name"></label>
+    <label>{{ T "organization.create.bio" }} <textarea name="bio"></textarea></label>
+    <label>{{ T "organization.create.location" }} <input name="location"></label>
+    <label>{{ T "organization.create.website" }} <input name="website" type="url"></label>
+    <button type="submit">{{ T "organization.create.title" }}</button>
   </form>
 </article>
 {{ end }}
