@@ -1,7 +1,7 @@
 # Collaboration roadmap
 
 **Phase:** 2
-**Status:** in progress
+**Status:** complete
 **Roadmap file:** docs/roadmap/02-collaboration.md
 
 ## Purpose
@@ -31,7 +31,8 @@ Compose: one `gitnest` container plus PostgreSQL, first-run administrator bootst
 a smoke check) alongside it. The quick start is part of the release, not a later
 operations concern: a self-hosted product is judged first on whether a new operator can
 get it running. Later phases add features to a released product; they do not gate the
-first release.
+first release. The quick start and changelog are prepared; cutting the v0.1.0 tag
+itself is still a pending maintainer action.
 
 ## Workstreams
 
@@ -643,7 +644,7 @@ first release.
 
 ### W2.5 Assignees and issue templates
 
-- **Status:** split into W2.5a and W2.5b. **W2.5a is implemented; W2.5b is not started.**
+- **Status:** split into W2.5a and W2.5b. **Both are implemented.**
 - **Deliverable:** Assignee management on an issue, restricted to accounts with current read access;
   issue templates read from `.github/ISSUE_TEMPLATE` with a picker at creation, and template
   configuration that routes blank issues to a contact link.
@@ -718,28 +719,22 @@ first release.
   packages and in no-database mode.
 
 #### W2.5b Assignees
-- **Status:** not started, and blocked on a product decision rather than on work.
-- **Deliverable:** Assignee management on an issue, restricted to accounts with current read access.
+- **Status:** implemented, under the strict explicit-access eligibility rule.
+- **Deliverable:** Assignee management on an issue, restricted to accounts with explicit access.
 - **Depends on:** W2.5a (for the creation page's metadata), W2.2
 - **Acceptance:** the parity line `Multiple assignees limited to users with current read access`.
-- **⚠️ Three questions the documents do not answer, and they change what a page shows and what an audit
-  record must say:**
-  1. **When is "current read access" checked** — at assignment, at every read, or both?
-  2. **What happens to an existing assignment when the assignee's access is later revoked** — kept and
-     hidden, removed, or retained and disclosed? `secrets.md` says a revoked credential "fails on the
-     next request", which is about credentials rather than about a stored relationship, so it does not
-     settle this.
-  3. **May an account with no repository access be assigned at all?** GitHub allows only collaborators
-     — a rule *narrower* than "current read access" — which would make the parity line's wording wrong
-     rather than the code.
-  **Recorded rather than decided.** Each answer implies a different page and a different record, and the
-  template half's metadata carries `assignees` through to this workstream, so the decision also fixes
-  what a template's `assignees:` key is allowed to do.
+- **The decision that unblocked it:** only users with explicit access — the owner, a
+  direct or outside collaborator, an organization member, or a team grant including
+  nested-team and fork inheritance — can be assigned; a stranger who can merely read a
+  public repository cannot. Access is checked at assignment, and revoking access
+  automatically removes existing assignments with a timeline record; restoring access
+  does not re-assign. A template's `assignees:` entries that are ineligible are skipped
+  without blocking issue creation.
 
 ### W2.6 Mentions, references, and timeline
 
-- **Status:** partly implemented. Issue and comment references, mention resolution, the timeline
-  and closing intent are implemented. Notification delivery awaits W2.13.
+- **Status:** implemented. Issue and comment references, mention resolution, the timeline
+  and closing intent are implemented, and notification delivery landed with W2.13.
 - **Deliverable:** `@user` mentions resolved against accounts with read access; `#123` and
   `owner/repo#123` reference resolution with a link table; cross-references recorded in both timelines;
   and the issue timeline itself.

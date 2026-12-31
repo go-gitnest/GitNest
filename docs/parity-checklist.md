@@ -1,8 +1,10 @@
 # Parity checklist
 
-**Status:** Target inventory. Every line is a GitHub capability GitNest intends to deliver and
-none of it is built yet. The list exists to keep the 1:1 parity promise honest: what is written
-here is the whole surface, and a gap is a visible unchecked box rather than an omission.
+**Status:** Target inventory. Every line is a GitHub capability GitNest intends to deliver.
+Phases 2, 3, and 4 are complete and phase 5's minimal slice has landed, so the checked
+boxes below reflect that; phase 6 has not started. The list exists to keep the 1:1 parity
+promise honest: what is written here is the whole surface, and a gap is a visible
+unchecked box rather than an omission.
 
 Each line ends with the phase that delivers it: `P1`–`P10`, mapping to the roadmap files under
 `roadmap/`. A line with no phase is a decided exclusion and appears only under "Decided
@@ -73,11 +75,11 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 ### Tokens (P1, P4)
 
 - [x] Personal access token creation showing the value once — P1
-- [ ] Classic token scopes (`repo`, `read:org`, `workflow`, `packages`, and the rest) — P4
-- [ ] Fine-grained tokens with a resource selector and per-resource permissions — P4
-- [ ] Token expiry and last-used tracking — P4
-- [ ] Single revocation path used by UI, API, and admin views — P4
-- [ ] `Authorization: token` and `Authorization: Bearer` acceptance — P4
+- [x] Classic token scopes (`repo`, `read:org`, `workflow`, `packages`, and the rest) — P4
+- [x] Fine-grained tokens with a resource selector and per-resource permissions — P4
+- [x] Token expiry and last-used tracking — P4
+- [x] Single revocation path used by UI, API, and admin views — P4
+- [x] `Authorization: token` and `Authorization: Bearer` acceptance — P4
 
 ### Single sign-on and provisioning (P8)
 
@@ -120,7 +122,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [x] Team-to-repository grants with a role — P2
 - [x] Nested team inheritance with a cycle guard — P2
 - [x] Outside collaborator grants confined to granted repositories — P2
-- [ ] Permission composition for tokens, apps, and installations in one decision function — P4
+- [x] Permission composition for tokens, apps, and installations in one decision function — P4
 - [ ] Same access decision across browser, REST, GraphQL, HTTPS Git, SSH Git, and registries — P4
 - [ ] Permission revocation effective on the next request — P2
 
@@ -139,7 +141,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [x] Key-only SSH entry point with no shell, no PTY, and no forwarding — P2
 - [x] Restricted dispatch to `git-upload-pack` and `git-receive-pack` only — P2
 - [x] Repository routing from the requested SSH path with traversal rejection — P2
-- [ ] Deploy keys (repository-scoped, read-only or read-write, one repository each) — P8
+- [x] Deploy keys (repository-scoped, read-only or read-write, one repository each) — P4
 - [x] SSH host key management by the operator — P2
 
 ### Repository browser (P1)
@@ -186,7 +188,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [ ] Apply and remove labels on issues and pull requests — P2
 - [x] Milestones with title, description, due date, and open/closed state — P2
 - [x] Milestone progress counts derived from attached issues — P2
-- [ ] Multiple assignees limited to users with current read access — P2
+- [x] Multiple assignees limited to users with current read access — P2
 - [ ] Issue types or a documented equivalent categorization — P2
 - [ ] Pinned issues on a repository — P2
 - [x] Issue templates from `.github/ISSUE_TEMPLATE` with a picker — P2
@@ -215,38 +217,38 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 
 ### Pull-request lifecycle (P3)
 
-- [ ] Open a pull request between branches in one repository — P3
-- [ ] Open a pull request from a fork into an upstream repository — P3
-- [ ] Draft pull requests and ready-for-review conversion — P3
-- [ ] Edit title, body, base ref, and reviewers — P3
-- [ ] Close, reopen, and convert to draft — P3
-- [ ] Pull-request list with the same filters as issues — P3
-- [ ] Linked issues with an explicit link and a documented closing-keyword set — P3
-- [ ] Closing keywords that ignore code blocks and quotes — P3
-- [ ] Auto-close linked issues on merge into the default branch — P3
+- [x] Open a pull request between branches in one repository — P3
+- [x] Open a pull request from a fork into an upstream repository — P3
+- [x] Draft pull requests and ready-for-review conversion — P3
+- [x] Edit title, body, base ref, and reviewers — P3
+- [x] Close, reopen, and convert to draft — P3
+- [x] Pull-request list with the same filters as issues — P3
+- [x] Linked issues with an explicit link and a documented closing-keyword set — P3
+- [x] Closing keywords that ignore code blocks and quotes — P3
+- [x] Auto-close linked issues on merge into the default branch — P3
 - [ ] Reviewers and assignees on a pull request — P3
 - [ ] Request a review from a user or team — P3
 
 ### Diff and comparison (P3)
 
-- [ ] Unified and split diff views with dual line numbers and hunk headers — P3
-- [ ] Per-file patches with additions and deletions counts — P3
-- [ ] Rename, mode-change, binary, and submodule markers — P3
-- [ ] Whitespace-only change indication — P3
-- [ ] Collapse and expand context, and per-file viewed state — P3
+- [x] Unified and split diff views with dual line numbers and hunk headers — P3
+- [x] Per-file patches with additions and deletions counts — P3
+- [x] Rename, mode-change, binary, and submodule markers — P3
+- [x] Whitespace-only change indication — P3
+- [x] Collapse and expand context, and per-file viewed state — P3
 - [x] Server-side caps with a truncation marker and lazy file loading — P3
-- [ ] File tree navigation with keyboard access — P3
+- [x] File tree navigation with keyboard access — P3
 - [ ] Commit-by-commit view within a pull request — P3
 - [ ] Compare page with two-dot base-to-head comparison — P3
-- [ ] Merge conflict detection with the conflicting path list — P3
-- [ ] Local conflict-resolution guidance — P3
-- [ ] Diff content escaped and never executed or injected as HTML — P3
+- [x] Merge conflict detection with the conflicting path list — P3
+- [x] Local conflict-resolution guidance — P3
+- [x] Diff content escaped and never executed or injected as HTML — P3
 
 ### Review (P3)
 
 - [x] Review submission with comment, approve, and request-changes states — P3
-- [ ] Line comments anchored to path, side, line, and diff version — P3
-- [ ] Review threads with reply, edit, delete, resolve, and unresolve — P3
+- [x] Line comments anchored to path, side, line, and diff version — P3
+- [x] Review threads with reply, edit, delete, resolve, and unresolve — P3
 - [x] Aggregate review state derived from current reviews — P3
 - [x] Outdated comment marking after a new push — P3
 - [x] Suggested changes parsed, validated, and marked stale when anchors move — P3
@@ -256,7 +258,7 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [x] Dismissal of stale approvals on push with a recorded reason — P3
 - [ ] Re-request review from dismissed reviewers — P3
 - [ ] Required conversation resolution before merge — P8
-- [ ] Self-approval rejected by policy while self-comment is allowed — P3
+- [x] Self-approval rejected by policy while self-comment is allowed — P3
 
 ### Merge (P3)
 
@@ -265,13 +267,13 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [x] Rebase merge method — P3
 - [x] Allowed merge-method configuration per repository — P3
 - [ ] Delete-branch-after-merge option — P3
-- [ ] Mergeability evaluation combining checks, reviews, and conflicts into one explanation — P3
-- [ ] Compare-and-swap ref update that a concurrent push cannot overwrite — P3
-- [ ] Auto-merge intent evaluated after each head update — P3
-- [ ] Per-repository merge queue with ordered, revalidated entries — P3
+- [x] Mergeability evaluation combining checks, reviews, and conflicts into one explanation — P3
+- [x] Compare-and-swap ref update that a concurrent push cannot overwrite — P3
+- [x] Auto-merge intent evaluated after each head update — P3
+- [x] Per-repository merge queue with ordered, revalidated entries — P3
 - [ ] Required status checks gating merge, including missing, failing, and cancelled — P8
 - [ ] `strict` mode requiring the branch to be current with the base — P8
-- [ ] Merge that closes exactly the linked open issues, once — P3
+- [x] Merge that closes exactly the linked open issues, once — P3
 
 ## Projects — P7
 
@@ -549,8 +551,8 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 - [x] Outside collaborator invitation and acceptance — P2
 - [ ] Outside collaborator list per organization — P2
 - [ ] Outside collaborator access confined to the granted repositories — P2
-- [ ] Machine user accounts owned by an organization — P4
-- [ ] Machine users unable to sign in interactively or consent to OAuth — P4
+- [x] Machine user accounts owned by an organization — P4
+- [x] Machine users unable to sign in interactively or consent to OAuth — P4
 
 ## Enterprise administration — P8, P10
 
@@ -586,62 +588,62 @@ Roadmap files: [01 identity and repository hosting](roadmap/01-identity-and-repo
 
 ### REST API (P4)
 
-- [ ] Versioned `/api/v1` prefix with an `X-GitHub-Api-Version` header — P4
-- [ ] Explicit response structs separate from domain and persistence types — P4
-- [ ] `snake_case` JSON keys and RFC 3339 UTC timestamps matching GitHub — P4
-- [ ] Pagination `page` starting at 1 and `per_page` defaulting to 30 and clamping at 100 — P4
-- [ ] `Link` header with `next`, `prev`, `first`, and `last` relations — P4
-- [ ] Filters and sorts validated against a per-endpoint allowlist and applied before counts — P4
-- [ ] Strong ETags, `If-None-Match` returning `304`, and `If-Match` preconditions — P4
-- [ ] `If-Modified-Since` on collection endpoints — P4
-- [ ] Rate-limit headers (`X-RateLimit-Limit`, `-Remaining`, `-Reset`, `-Used`, `-Resource`) — P4
+- [x] Versioned `/api/v1` prefix with an `X-GitHub-Api-Version` header — P4
+- [x] Explicit response structs separate from domain and persistence types — P4
+- [x] `snake_case` JSON keys and RFC 3339 UTC timestamps matching GitHub — P4
+- [x] Pagination `page` starting at 1 and `per_page` defaulting to 30 and clamping at 100 — P4
+- [x] `Link` header with `next`, `prev`, `first`, and `last` relations — P4
+- [x] Filters and sorts validated against a per-endpoint allowlist and applied before counts — P4
+- [x] Strong ETags, `If-None-Match` returning `304`, and `If-Match` preconditions — P4
+- [x] `If-Modified-Since` on collection endpoints — P4
+- [x] Rate-limit headers (`X-RateLimit-Limit`, `-Remaining`, `-Reset`, `-Used`, `-Resource`) — P4
 - [ ] `403` with `Retry-After` where a retry can succeed — P4
-- [ ] One error body shape (`message`, `errors[]`, `documentation_url`) — P4
-- [ ] Documented status code per failure class, with `404` instead of a disclosure-leaking `403` — P4
-- [ ] `422` with field-level errors for validation failures — P4
-- [ ] Deprecation policy with two minor releases of overlap, `Deprecation`, and `Sunset` headers — P4
+- [x] One error body shape (`message`, `errors[]`, `documentation_url`) — P4
+- [x] Documented status code per failure class, with `404` instead of a disclosure-leaking `403` — P4
+- [x] `422` with field-level errors for validation failures — P4
+- [x] Deprecation policy with two minor releases of overlap, `Deprecation`, and `Sunset` headers — P4
 - [ ] Idempotency keys on create endpoints that need them — P4
-- [ ] Generated OpenAPI 3.1 document with a CI staleness check — P4
+- [x] Generated OpenAPI 3.1 document with a CI staleness check — P4
 - [ ] Generated reference documentation with a runnable example per endpoint — P4
-- [ ] Resource shapes for user, organization, team, repository, branch, tag, commit, tree, blob — P4
-- [ ] Resource shapes for issues, comments, labels, milestones, pull requests, reviews, review comments — P4
+- [x] Resource shapes for user, organization, team, repository, branch, tag, commit, tree, blob — P4
+- [x] Resource shapes for issues, comments, labels, milestones, pull requests, reviews, review comments — P4
 - [ ] Resource shapes for releases, assets, check runs, check suites, workflow runs — P4
-- [ ] Resource shapes for notifications, hooks, deliveries, apps, installations, token metadata — P4
+- [x] Resource shapes for notifications, hooks, deliveries, apps, installations, token metadata — P4
 - [ ] Resource shapes for packages, projects, discussions, wiki, pages, deployments, workspaces — P4
 
 ### GraphQL (P4)
 
-- [ ] `/api/graphql` resolving against the same application services as REST — P4
-- [ ] Published schema with cursor connections for lists — P4
-- [ ] Query depth and complexity limits rejected before execution — P4
-- [ ] Persisted queries — P4
-- [ ] Introspection policy with a production default — P4
-- [ ] Unreadable nodes resolving to `null` rather than an existence-disclosing error — P4
-- [ ] Identical authorization decisions between REST and GraphQL — P4
+- [x] `/api/graphql` resolving against the same application services as REST — P4
+- [x] Published schema with cursor connections for lists — P4
+- [x] Query depth and complexity limits rejected before execution — P4
+- [x] Persisted queries — P4
+- [x] Introspection policy with a production default — P4
+- [x] Unreadable nodes resolving to `null` rather than an existence-disclosing error — P4
+- [x] Identical authorization decisions between REST and GraphQL — P4
 
 ### Extensibility (P4)
 
-- [ ] OAuth app registration with hashed client secret — P4
-- [ ] Authorization-code flow with required single-use `state` — P4
-- [ ] PKCE for public clients — P4
-- [ ] Exact-match redirect URI validation against registered callbacks — P4
-- [ ] Consent screen with scope downgrade — P4
-- [ ] Token exchange, refresh with rotation, and revoke — P4
-- [ ] Authorized-app list with per-app and per-organization revocation — P4
-- [ ] App registration with generated app ID, owner, and one-time PEM key — P4
-- [ ] App authentication with a short-lived RS256 JWT — P4
-- [ ] Installation creation, suspend, unsuspend, uninstall, and repository selection changes — P4
-- [ ] Installation access tokens scoped, expiring within an hour, individually revocable — P4
-- [ ] Installation lifecycle invalidation of outstanding tokens — P4
-- [ ] Webhook event catalogue with versioned payload schemas — P4
-- [ ] Repository, organization, and app webhook subscriptions — P4
-- [ ] `X-Hub-Signature-256` HMAC over the raw body, with HMAC-SHA1 only for compatibility — P4
-- [ ] Delivery log with request digest, response status, duration, and attempt number — P4
-- [ ] Retries with exponential backoff and jitter for transport and `5xx` failures only — P4
-- [ ] Manual redelivery of one delivery or a failed batch, byte-identical — P4
-- [ ] Outbound webhook safety: loopback and metadata blocking, no redirects, capped response — P4
-- [ ] Event payloads built by the owning domain and enqueued with the domain change — P4
-- [ ] No delivery of private repository events to an unauthorized subscription — P4
+- [x] OAuth app registration with hashed client secret — P4
+- [x] Authorization-code flow with required single-use `state` — P4
+- [x] PKCE for public clients — P4
+- [x] Exact-match redirect URI validation against registered callbacks — P4
+- [x] Consent screen with scope downgrade — P4
+- [x] Token exchange, refresh with rotation, and revoke — P4
+- [x] Authorized-app list with per-app and per-organization revocation — P4
+- [x] App registration with generated app ID, owner, and one-time PEM key — P4
+- [x] App authentication with a short-lived RS256 JWT — P4
+- [x] Installation creation, suspend, unsuspend, uninstall, and repository selection changes — P4
+- [x] Installation access tokens scoped, expiring within an hour, individually revocable — P4
+- [x] Installation lifecycle invalidation of outstanding tokens — P4
+- [x] Webhook event catalogue with versioned payload schemas — P4
+- [x] Repository, organization, and app webhook subscriptions — P4
+- [x] `X-Hub-Signature-256` HMAC over the raw body, with HMAC-SHA1 only for compatibility — P4
+- [x] Delivery log with request digest, response status, duration, and attempt number — P4
+- [x] Retries with exponential backoff and jitter for transport and `5xx` failures only — P4
+- [x] Manual redelivery of one delivery or a failed batch, byte-identical — P4
+- [x] Outbound webhook safety: loopback and metadata blocking, no redirects, capped response — P4
+- [x] Event payloads built by the owning domain and enqueued with the domain change — P4
+- [x] No delivery of private repository events to an unauthorized subscription — P4
 
 ## Profile and social basics — P1, P7
 

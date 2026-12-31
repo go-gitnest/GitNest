@@ -2,7 +2,22 @@
 
 GitNest is an open-source, self-hosted Git forge built for feature parity with GitHub. The target is one installable instance that covers repositories, issues, pull requests, review, CI, packages, releases, search, administration, and hosted development workspaces.
 
-> **Status: phases 0–2 complete** (phase 2 apart from assignees, which wait on a maintainer decision) and **phase 3 (pull requests) in progress through W3.13**: branch comparison, bounded diffs with unified/split rendering, the pull-request lifecycle, reviews and review threads, suggested changes, required reviewers, stale-review dismissal, and merge-commit, squash, and rebase merge methods are implemented as services; the API and web exposure that wires them into the product surface is W3.19, still to come. The v0.1.0 release (phases 0–2) is prepared but not yet tagged. These commands work today:
+> **Status: phases 0–4 complete, phase 5 (Actions) in progress with its minimal
+> slice complete, phase 6 not started.** Phase 2 (collaboration, including
+> assignees under the strict explicit-access rule), phase 3 (pull requests,
+> W3.1–W3.19), and phase 4 (API and extensibility, W4.1–W4.15: REST plumbing,
+> OpenAPI, GraphQL, classic and fine-grained tokens, OAuth and GitHub Apps,
+> webhooks, machine users, deploy keys) are implemented. The Actions minimal
+> slice (W5.1–W5.6, W5.11, W5.14, W5.16) runs workflows on push and pull
+> request with matrix expansion, secrets, job logs, and check reporting;
+> JavaScript/Docker and composite actions, containers, caching and artifacts,
+> concurrency groups, environments, and the full runner protocol with OIDC
+> and quotas (W5.7–W5.10, W5.12, W5.13, W5.15) remain. Phase 6 (releases
+> first, then packages) has not started. The v0.1.0 release (phases 0–2) is
+> prepared but not yet tagged. A deployment runs `gitnest worker` beside
+> `gitnest serve` — mergeability, auto-merge and the merge queue, webhook
+> delivery, and notification email are worker jobs — and
+> `gitnest actions-worker` for Actions. These commands work today:
 >
 > | Command | State |
 > | --- | --- |
@@ -10,6 +25,9 @@ GitNest is an open-source, self-hosted Git forge built for feature parity with G
 > | `gitnest migrate` | Applies the embedded migrations, recording each in a ledger |
 > | `gitnest serve` | Serves `/api/health` (liveness) and `/api/ready` (readiness, `503` when PostgreSQL is unreachable) |
 > | `gitnest admin create` | Creates the instance's first administrator, reading the password without echo |
+> | `gitnest worker` | Runs durable background jobs: mergeability, auto-merge/merge queue, webhook delivery, notification email |
+> | `gitnest actions-worker` | Dispatches leased Actions jobs to the isolated `gitnest-runner` process |
+> | `gitnest ssh` | Serves Git over SSH with registered keys |
 >
 > The account HTTP surface exists under `/api/v1`: `POST /login`, `POST /logout`, `GET /me`, `POST /user/invitations` (administrator only), and `POST /invitations/accept` (the invitation secret goes in an `X-Invitation-Token` header). Sign-out and invitation creation require the `X-CSRF-Token` value returned by `POST /login`, because they change state.
 >
@@ -17,7 +35,7 @@ GitNest is an open-source, self-hosted Git forge built for feature parity with G
 >
 > The read surfaces are styled from a stylesheet embedded in the binary, with light and dark themes driven by one token set that the interactive surfaces share; a test asserts the two stylesheets'' token values agree, and the contrast ratio of every foreground colour is computed and checked against WCAG AA in both themes. It is embedded rather than built by Vite, so the read pages keep working on a checkout where the frontend has not been built.
 >
-> The same content is readable in a browser without JavaScript, because the read surfaces are server-rendered: `/alice/my-repo` for the overview, `/alice/my-repo/tree/main` for a directory, `/alice/my-repo/blob/main/README.md` for a file, and `/alice/my-repo/commits/main` for history. Repository content is always escaped text — Markdown rendering and syntax highlighting are not implemented yet.
+> The same content is readable in a browser without JavaScript, because the read surfaces are server-rendered: `/alice/my-repo` for the overview, `/alice/my-repo/tree/main` for a directory, `/alice/my-repo/blob/main/README.md` for a file, and `/alice/my-repo/commits/main` for history. Repository content is always escaped text; Markdown is rendered through the sanitizing renderer where a surface calls for it (issues, comments, pull requests).
 >
 > Repository settings are under `/api/v1` as well: `PATCH /repos/{owner}/{repo}` changes the visibility, the default branch, or the archive state, and `/repos/{owner}/{repo}/collaborators` lists, grants, and revokes direct access. Making a repository public requires its own name as the `confirmation` field; making it private requires `change-visibility`. Every change writes an append-only audit record in the same transaction, and archiving makes a repository read-only for content: a `git push` is refused with a message naming the archive state while a fetch still works.
 >
@@ -45,7 +63,7 @@ GitNest is an open-source, self-hosted Git forge built for feature parity with G
 >
 > `npm run typecheck` and `npm run lint:strings` check the client, and `npm test` runs its suite; the string check is the CI gate that fails on a hardcoded user-visible string.
 >
-> Public repositories can be cloned and fetched over smart HTTP with a real Git client: `git clone http://<host>/<owner>/<repo>.git`. Clone, fetch, and push all resolve every caller as anonymous, because the credential model that turns an `Authorization` header into an identity arrives in phase 4 — so a private repository is not reachable over Git yet, and **push is enforced but unusable in practice until that model exists**. Anonymous callers are refused a push exactly as they are refused a private repository.
+> Public repositories can be cloned and fetched over smart HTTP with a real Git client: `git clone http://<host>/<owner>/<repo>.git`. Clone, fetch, and push authenticate with a personal access token (classic or fine-grained, phase 4) or a registered SSH key; anonymous callers can read public repositories and are refused a push exactly as they are refused a private repository.
 >
 > Everything else below describes target behaviour and arrives with its phase. To work on the project, start with [CONTRIBUTING.md](CONTRIBUTING.md); for what the product is read [docs/product-goals.md](docs/product-goals.md), and for how it is put together read [docs/architecture.md](docs/architecture.md). What is built, what is next, and what is still missing are in [docs/implementation-plan.md](docs/implementation-plan.md).
 
@@ -217,7 +235,9 @@ config. The host key must persist across restarts, or every client sees a change
 ## Notifications and email
 
 Mentions, comments, and reviews land in a notification inbox grouped by thread, with per-thread
-subscriptions and mute. Email delivery runs through a durable outbox drained by the worker process:
+subscriptions and mute. Email delivery runs through a durable outbox drained by the worker process,
+which also recomputes pull-request mergeability, evaluates auto-merge and the merge queue, and
+delivers webhooks — run it beside the server, or those stay pending:
 
 ```sh
 gitnest worker
@@ -302,11 +322,11 @@ go test -race ./...
 
 Each test gets a uniquely named schema with the shipped migrations applied, drops it when it finishes — including when it fails — and never touches the maintenance database's own tables.
 
-`.github/workflows/ci.yml` runs five jobs on every push and pull request: `go-format-vet` (formatting and `go vet ./...`), `go-build`, `go-test-unit` (the suite with no infrastructure, where database-backed tests skip), `go-test-integration` (the same suite against a PostgreSQL service container, with `GITNEST_TEST_REQUIRE=postgres` so a missing database fails instead of skipping), and `compose-postgres` (starts the development recipe and connects with the documented credentials).
+`.github/workflows/ci.yml` runs on every push and pull request (documentation-only changes are skipped): format and vet, the web assets build, unit tests, the container image build, integration tests sharded against a PostgreSQL service container (with `GITNEST_TEST_REQUIRE=postgres` so a missing database fails instead of skipping), and the development database recipe.
 
 ## Project layout
 
-Target layout. Only the documentation exists today; every path below is created by the phase that owns it.
+Target layout; paths are created by the phase that owns them, and most of the tree below exists today.
 
 ```text
 cmd/gitnest/                 Service entry point and command-line commands
@@ -327,4 +347,4 @@ CONTRIBUTING.md              How to pick up work, conventions, the non-negotiabl
 
 See [docs/architecture.md](docs/architecture.md) for the intended architecture and longer-term plan.
 
-The product scope and release goals are in [docs/product-goals.md](docs/product-goals.md). Work is staged in [docs/implementation-plan.md](docs/implementation-plan.md), with per-phase detail under [docs/roadmap/](docs/roadmap). Near-term sequencing: phase 2 closes with a v0.1.0 release and a quick-start deployment path, pull requests (phase 3) are followed directly by the API and webhooks (phase 4) and basic code search, Actions (phase 5) ships a minimal version before matrix builds and caches, and releases land before packages (phase 6). Cloud development (phase 9) and multi-node scale (phase 10) are long-term vision.
+The product scope and release goals are in [docs/product-goals.md](docs/product-goals.md). Work is staged in [docs/implementation-plan.md](docs/implementation-plan.md), with per-phase detail under [docs/roadmap/](docs/roadmap). Near-term sequencing: phases 2–4 are complete and the Actions minimal slice (phase 5) has landed; the remaining phase 5 workstreams and then releases before packages (phase 6) are next, with basic code search still pulled forward ahead of the rest of discovery. Cloud development (phase 9) and multi-node scale (phase 10) are long-term vision.

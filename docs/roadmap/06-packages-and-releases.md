@@ -1,6 +1,6 @@
 # Packages and releases roadmap
 **Phase:** 6
-**Status:** not started
+**Status:** not started (releases W6.1–W6.3 first, packages after)
 **Roadmap file:** docs/roadmap/06-packages-and-releases.md
 
 ## Purpose

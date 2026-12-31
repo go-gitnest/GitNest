@@ -1,7 +1,7 @@
 # Pull requests roadmap
 
 **Phase:** 3
-**Status:** not started
+**Status:** complete
 **Roadmap file:** docs/roadmap/03-pull-requests.md
 
 ## Purpose
@@ -25,6 +25,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
 ## Workstreams
 
 ### W3.1 Ref resolution and comparison
+- **Status:** implemented
 
 - **Deliverable:** `internal/pullrequest` comparison service that validates a base and head
   ref against refs that actually exist, supports same-repository branches and fork heads, and
@@ -37,6 +38,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   `git rev-parse` output for the same refs at comparison time.
 
 ### W3.2 Diff computation with caps
+- **Status:** implemented
 
 - **Deliverable:** Bounded diff generation in `internal/platform/git` producing per-file
   patches, additions/deletions counts, rename and mode-change detection, and binary and
@@ -49,6 +51,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   and cannot be made to consume unbounded memory by a crafted repository.
 
 ### W3.3 Diff rendering and split view
+- **Status:** implemented
 
 - **Deliverable:** React components in `web/` for unified and split diff views: line numbers
   on both sides, hunk headers, whitespace-only change indicator, collapse/expand context,
@@ -61,6 +64,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   Keyboard-only navigation reaches every file.
 
 ### W3.4 Large-diff and large-pull-request behavior
+- **Status:** implemented
 
 - **Deliverable:** Server-side caps for the number of files and total diff bytes, per-file
   lazy loading beyond a threshold, a "load more files" path, and consistent behavior for
@@ -72,6 +76,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   truncated rather than presented as complete.
 
 ### W3.5 Pull-request creation and lifecycle
+- **Status:** implemented
 
 - **Deliverable:** Create, draft, ready-for-review, close, reopen, and edit (title, body,
   base ref, reviewers) use cases, with list filters by state, author, assignee, label,
@@ -83,6 +88,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   according to the documented rule. Closed pull requests keep comments and history readable.
 
 ### W3.6 Reviews: comment, approve, request changes
+- **Status:** implemented
 
 - **Deliverable:** Review submission with a state, an optional general body, and file or line
   comments attached to a specific head object ID. Reviewer eligibility, self-review rules,
@@ -94,6 +100,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   is tested for the mix of states including multiple reviewers.
 
 ### W3.7 Review threads, comments, and resolution
+- **Status:** implemented
 
 - **Deliverable:** Threaded line comments anchored to (file path, side, line, diff version),
   reply, edit, delete, resolve and unresolve, and a filter for unresolved threads. Thread
@@ -105,6 +112,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   Concurrent resolve and reply operations do not lose either change.
 
 ### W3.8 Outdated comments and diff versions
+- **Status:** implemented
 
 - **Deliverable:** A diff-version record per pull request capturing base and head object IDs
   plus patch fingerprint, and per-comment anchoring that marks a comment outdated when its
@@ -117,6 +125,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   misattribute a comment to a different line without marking it outdated.
 
 ### W3.9 Suggested changes
+- **Status:** implemented
 
 - **Deliverable:** Fenced `suggestion` blocks in review comments parsed server-side, rendered
   as a proposed replacement for the anchored line range, applied on the client into the
@@ -129,6 +138,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   a clear message.
 
 ### W3.10 Required reviewers and review requirements
+- **Status:** implemented
 
 - **Deliverable:** Repository-level review requirements: minimum approving reviewers, code
   owners or a reviewer list, whether the author counts, and whether stale approvals are
@@ -141,6 +151,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   repository admin permission, which is tested as a denied case.
 
 ### W3.11 Dismissal of stale reviews on push
+- **Status:** implemented
 
 - **Deliverable:** A policy and implementation that marks approvals stale when the head
   object ID changes after the approval, records the dismissal reason and actor, and
@@ -153,6 +164,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   is processed twice.
 
 ### W3.12 Merge commit method
+- **Status:** implemented
 
 - **Deliverable:** Merge-commit merge in `internal/pullrequest` using a bounded Git command
   sequence: verify permission and refs, create the merge commit with the recorded author and
@@ -166,6 +178,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   documented reconciliation path, covered by a test that simulates the interruption.
 
 ### W3.13 Squash and rebase merge methods
+- **Status:** implemented
 
 - **Deliverable:** Squash (single commit with a composed message) and rebase (replay head
   commits onto the base) methods, selectable per repository with an allowed-methods setting
@@ -179,6 +192,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   and commit graph.
 
 ### W3.14 Concurrent-push safety
+- **Status:** implemented
 
 - **Deliverable:** Ref update primitive in `internal/platform/git` that uses
   `git update-ref` with the expected old object ID (compare-and-swap) or a ref transaction
@@ -191,6 +205,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   succeeds. Multi-ref operations are all-or-nothing.
 
 ### W3.15 Merge queue and auto-merge
+- **Status:** implemented
 
 - **Deliverable:** Auto-merge as a per-pull-request intent evaluated after each head update,
   plus a per-repository merge queue: entries ordered by insertion, each validated against the
@@ -203,6 +218,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   test that stops and resumes the worker.
 
 ### W3.16 Checks integration points
+- **Status:** implemented
 
 - **Deliverable:** A check-run record (name, status, conclusion, details URL, head object ID,
   required flag) with an internal interface and an ingestion endpoint reserved for the Phase
@@ -215,6 +231,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   unauthenticated caller, and the endpoint is covered by allowed and denied tests.
 
 ### W3.17 Conflict detection and resolution guidance
+- **Status:** implemented
 
 - **Deliverable:** Mergeability computation (mergeable, conflicting, unknown while computing)
   with a bounded merge-tree or in-memory merge, the list of conflicting paths, and a help
@@ -227,6 +244,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   pass, and the refusal is tested.
 
 ### W3.18 Linked issues and closing keywords
+- **Status:** implemented
 
 - **Deliverable:** Explicit issue linking from the pull-request sidebar plus closing-keyword
   parsing from the pull-request body confined to a documented keyword set, with cross
@@ -239,6 +257,7 @@ concurrent-push safety through Git ref transactions or compare-and-swap ref upda
   the closed issues name the pull request that closed them.
 
 ### W3.19 API and web surface for pull requests
+- **Status:** implemented
 
 - **Deliverable:** `/api/v1` pull-request endpoints (create, read, update, list, compare,
   diff, files, reviews, review comments, merge, mergeability, auto-merge, queue state) with
