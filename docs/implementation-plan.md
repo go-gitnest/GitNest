@@ -27,19 +27,24 @@ Every phase must leave the main branch buildable, and every change that alters c
 
 ## Current status
 
-**Phase 3 is in progress.** Phase 2 remains open on W2.5b.
+**Phases 2, 3, and 4 are complete. Phase 5 is in progress: its minimal slice is
+complete** (W5.1–W5.6, W5.11, W5.14, W5.16), with W5.7–W5.10, W5.12, W5.13, and
+the full W5.15 runner protocol, OIDC, and quotas remaining. **Phase 6 has not
+started**; releases (W6.1–W6.3) come before packages when it does. The v0.1.0
+release is prepared (Compose quick start, changelog) but not yet tagged —
+tagging it is a maintainer action.
 
 The plan is written so that the first phase produces a running, configurable, testable service with no product features, and each later phase adds one security boundary or one product area.
 
 | Phase | Status | Notes |
 | --- | --- | --- |
 | 0 Service foundation | **All workstreams implemented** | W0.1–W0.10 implemented. Exit criteria verified locally; the hosted CI run is the one item still unconfirmed |
-| 1 Identity and repository hosting | **Implemented** | W1.1–W1.8, W1.9a/b/c-1/c-2, W1.10a/b implemented (configuration, administrator bootstrap, accounts/sessions/invitations, the browser and API session surface, repository metadata and the shared permission service, bare repository storage and the bounded Git runner, clone and fetch, push with write-permission enforcement, the repository read API, the server-rendered read pages, the audit ledger and repository settings, the settings HTTP surface, the frontend build pipeline, the interactive shell with repository creation, and the settings surface with a CSRF token issued per document load). W1.9 and W1.10 were each split because their deliverables named more than one round can carry. The LFS object store and its batch API, the single-node backup and restore procedure, and the deployment skeleton with its operator documentation are implemented. **Every workstream W1.1 through W1.13 is implemented, and the read surfaces are now styled with the same token set as the interactive ones.** The phase stays "in progress" because its exit criteria depend on the gaps below, most sharply the missing personal access token. **Four gaps are open and need a maintainer decision:** no workstream delivers a personal access token, so a deployed instance cannot authenticate a pusher; the credential model is phase 4; a repository name or description change has no auditable type; and `GITNEST_SECRET_KEY` is not implemented, with the case for deferring it to its first consumer recorded in the roadmap | Accounts, sessions, invitations, repository metadata and permissions, storage, Git over HTTPS, browser, LFS, backup |
-| 2 Collaboration | **Complete apart from W2.5b** | W2.1–W2.17 implemented: Markdown, issues, comments, labels, milestones, mentions/references/timeline, reactions, task lists, issue transfer, organizations, teams (nested, with outside collaborators), repository transfer and templates, notification inbox, email outbox, audit/activity events, SSH transport, and the API stability contract. W2.5b (assignees) remains blocked on a maintainer product decision. v0.1.0 is prepared (Compose quick start, changelog) but not yet tagged. |
-| 3 Pull requests | **In progress** | W3.1 comparison, W3.2 bounded diff computation, W3.3 diff rendering, W3.4 large-diff paging and lazy patch loading, W3.5 lifecycle, W3.6 reviews, the W3.7 review thread services and persistence, W3.8 outdated-comment marking with diff versions, W3.9 suggested changes, W3.10 required reviewers, W3.11 dismissal of stale reviews, W3.12 merge commit method, and W3.13 squash/rebase merge methods are implemented. W3.19 covers API and web exposure. |
-| 4 API and extensibility | Not started | REST, GraphQL, tokens, OAuth apps, GitHub Apps, webhooks |
-| 5 Actions | Not started | Workflows, runners, secrets, artifacts, caches |
-| 6 Packages and releases | Not started | Releases, OCI and language registries |
+| 1 Identity and repository hosting | **Implemented** | W1.1–W1.14 implemented, including the LFS object store and batch API, single-node backup and restore, the deployment skeleton, and personal access tokens (W1.14, completed by the phase 4 credential model in W4.8). |
+| 2 Collaboration | **Complete** | W2.1–W2.17 implemented, including W2.5b assignees under the strict explicit-access eligibility rule (only accounts with explicit access can be assigned; revocation removes the assignment). v0.1.0 is prepared (Compose quick start, changelog) but not yet tagged. |
+| 3 Pull requests | **Complete** | W3.1–W3.19 implemented: comparison and bounded diffs, unified/split rendering with large-diff paging, lifecycle, reviews and review threads, outdated-comment marking, suggested changes, required reviewers, stale-review dismissal, merge-commit/squash/rebase methods, concurrent-push safety, checks, merge queue and auto-merge, conflict detection, linked issues, and the API and web surface. |
+| 4 API and extensibility | **Complete** | W4.1–W4.15 implemented: REST plumbing (pagination, ETags, rate limits, stable errors, versioning and deprecation), OpenAPI generation, GraphQL, classic and fine-grained personal access tokens, OAuth apps, GitHub Apps and the shared permission model, webhooks with durable delivery, machine users, deploy keys, and API documentation. |
+| 5 Actions | **In progress — minimal slice complete** | W5.1–W5.6, W5.11, W5.14, and W5.16 implemented: workflow discovery and validation, triggers with push/pull-request producer hooks, scheduler, expression language with masking, matrix expansion, step execution in the isolated runner, job logs, secrets/variables and the workflow token, and check reporting. Remaining: W5.7–W5.10 (JavaScript/Docker and composite actions, reusable workflows, job/service containers, caching and artifacts), W5.12 concurrency groups, W5.13 environments, and W5.15 (full runner protocol, self-hosted runners, OIDC, quotas). |
+| 6 Packages and releases | Not started | Releases (W6.1–W6.3) first, then package registries |
 | 7 Discovery and surfaces | Not started | Search, topics, stars, wiki, Pages, discussions, projects, insights |
 | 8 Governance and enterprise | Not started | Branch protection, rulesets, 2FA, SSO/SAML, SCIM, audit, moderation |
 | 9 Cloud development | Not started | Workspaces: lifecycle, IDE and terminal, port forwarding, quotas |
@@ -166,9 +171,7 @@ Do not start organizations, issues, or pull requests until these checks pass. Gi
 
 | Workstream | Status |
 | --- | --- |
-| W2.7 Issue and comment reactions | Implemented |
-| W2.8 Task lists, progress and checkbox toggles | Implemented |
-| W2.9 Issue transfer and number redirects | Implemented |
+| W2.1–W2.17 (Markdown, issues, comments, labels, milestones, assignees and templates, mentions/references/timeline, reactions, task lists, issue transfer, organizations, teams, repository transfer and templates, notifications, email outbox, audit/activity events, SSH transport, API stability contract) | Implemented |
 
 **Exit criteria:** A team can grant repository access through organization membership and teams, file and discuss an issue with labels and milestones, clone and push through both HTTPS and SSH, receive an in-app notification for activity relevant to them, and see who made each change in an audit trail. Phase 2 closes with a **v0.1.0 release and a quick-start deployment path** (one documented command from a clean machine to a running instance), rather than waiting for the later phases.
 
@@ -178,6 +181,8 @@ Do not start organizations, issues, or pull requests until these checks pass. Gi
 
 **Detail:** [roadmap/03-pull-requests.md](roadmap/03-pull-requests.md)
 
+**Status:** Complete. All workstreams W3.1–W3.19 are implemented.
+
 **Exit criteria:** A reviewer can inspect a change, leave line comments, submit a review, and merge an allowed pull request. Stale refs, changed heads, and denied permissions return clear errors without changing repository refs. Merge-queue and auto-merge behaviour is defined and tested.
 
 ## Phase 4: API and extensibility
@@ -186,6 +191,8 @@ Do not start organizations, issues, or pull requests until these checks pass. Gi
 
 **Detail:** [roadmap/04-api-and-extensibility.md](roadmap/04-api-and-extensibility.md)
 
+**Status:** Complete. All workstreams W4.1–W4.15 are implemented.
+
 **Exit criteria:** A GitHub API client can authenticate with a personal access token, paginate, use conditional requests, and receive rate-limit headers and stable error bodies. Webhooks are signed, delivered durably, retried, and inspectable. OAuth apps and GitHub Apps can be installed and act with scoped installation tokens. GraphQL serves the same authorization decisions as REST.
 
 ## Phase 5: Actions
@@ -193,6 +200,12 @@ Do not start organizations, issues, or pull requests until these checks pass. Gi
 **Purpose:** Run CI/CD for user repositories without ever trusting user code with platform credentials. Phase 5 ships in two steps: a minimal version first, then the full surface.
 
 **Detail:** [roadmap/05-actions.md](roadmap/05-actions.md)
+
+**Status:** In progress. The minimal slice is complete (W5.1–W5.6, W5.11,
+W5.14, W5.16, including matrix expansion and secrets, which landed with it).
+Remaining: W5.7–W5.10, W5.12, W5.13, and the full W5.15 runner protocol,
+OIDC, and quotas. `uses` steps are not yet supported and fail with a clear
+not-yet-supported conclusion until W5.7 lands.
 
 **Minimal version first:** A repository with a checked-in workflow runs on push and on pull request, streams job and step logs, and reports status checks back to the pull request. Untrusted jobs run outside the web process, with a scoped token, resource limits, and deterministic cleanup.
 
@@ -203,6 +216,8 @@ Do not start organizations, issues, or pull requests until these checks pass. Gi
 **Purpose:** Host release artifacts and package registries. Releases land first — small and immediately useful — and package registries follow.
 
 **Detail:** [roadmap/06-packages-and-releases.md](roadmap/06-packages-and-releases.md)
+
+**Status:** Not started. Releases (W6.1–W6.3) land before package registries.
 
 **Exit criteria:** Releases carry assets with retention limits. Afterwards, a repository can publish and consume a container image and at least an npm package with authenticated access control, and package permissions follow repository permissions.
 
@@ -272,53 +287,33 @@ Work inside a phase may proceed in parallel once its contracts are stable. For e
 
 ## Immediate next work
 
-Phase 0 and phase 1 are complete. The phase-0 list that stood here is kept only as the record of the order those workstreams were built in.
+Phases 0–4 are complete. Phase 5's minimal slice is complete: a repository
+with a checked-in workflow runs on push and on pull request (and on
+`workflow_dispatch`, `schedule`, and `repository_dispatch`), streams job and
+step logs, and reports check status back to the pull request, with matrix
+expansion, secrets and variables, and the per-run workflow token included.
+Step execution happens in the separate `gitnest-runner` process dispatched by
+`gitnest actions-worker`, never in the web process; `uses` steps fail with a
+clear not-yet-supported conclusion until W5.7 lands.
 
-Phase 1 is complete and its exit criteria are met. Phase 2 is under way. W2.6 records links and eligible mentions, serves both timelines and provides an audited closing path. W2.13 owns notification delivery and W3.18 owns the merge trigger. W2.7–W2.9 are implemented. W2.10 and W2.11 (teams, nested teams, outside collaborators) are implemented, as is W2.12 (repository transfer with target acceptance, and repository templates). W2.15 (audit and activity events, fork list) is implemented, as is W2.13 (notification inbox, threads, and subscriptions). W2.14 (email delivery through a durable outbox) is implemented. W2.16 (SSH Git transport) is implemented. W2.17 (API stability contract, `docs/reference/api.md`) is implemented, which closes phase 2 apart from the blocked W2.5b. The **v0.1.0 quick-start deployment path** is implemented. Phase 3 is under way: W3.1 (ref resolution and comparison, `internal/pullrequest`), W3.2 (bounded diff computation with caps, `internal/platform/git`), W3.5 (pull-request creation and lifecycle with durable rows, migration `0021`), and W3.6 (review submissions, migration `0023`) are implemented.
+The remaining phase 5 workstreams, in roadmap order, are W5.7 (JavaScript and
+Docker action execution), W5.8 (composite actions and reusable workflows),
+W5.9 (job and service containers), W5.10 (caching, artifacts, retention),
+W5.12 (concurrency groups, cancel, rerun), W5.13 (environments and protection
+rules), and W5.15 (the full runner protocol, self-hosted runners, OIDC, and
+quotas). Phase 6 has not started; when it does, releases (W6.1–W6.3) land
+before package registries. Basic code search remains pulled forward to just
+after phase 4 in the sequencing notes above and is not yet implemented.
 
-W3.7 has application-service use cases for anchored comments, replies, editing, soft deletion, resolution, and unresolved filtering (migration `0024`). PostgreSQL tests cover read access, the participant and writer rules, anchor retention, and concurrent resolution and replies. W3.3 (unified and split diff rendering in `web/`) and W3.4 (large-diff behavior) are implemented: the diff service pages changed files with exact total/returned counts, truncation labeling, and a revision-bound continuation cursor, defers patches past the inline threshold for per-file lazy loading, and the viewer renders a first page with an explicit load-more path. W3.8 (outdated comments and diff versions, migration `0025`) records a diff version — base OID, head OID, and patch fingerprint — whenever a pull request's comparison is recorded or refreshed; threads whose anchor no longer matches the current diff, or whose correspondence is ambiguous, are marked outdated and keep their original anchor and version for historical reads, while unaffected threads stay current. W3.9 (suggested changes, migration `0026`) parses fenced `suggestion` blocks server-side from stored review comments, marks a suggestion stale when its anchored range no longer matches the current diff version, and refuses to apply stale or overlapping selections. W3.10 (required reviewers, migration `0027`) stores a repository review requirement — minimum approving reviewers, required reviewers, whether the author counts, and the stale-dismissal flag — configurable only by repository admins, and evaluates current reviews against the current head with an explainable missing-requirement result. W3.19 covers the API and web surfaces. W3.11 (dismissal of stale reviews, migration `0028`) dismisses approvals on the previous head when the head changes and the requirement enables it, recording reason, actor, and both head IDs in the synchronization transaction; replay is idempotent, base-only updates do not dismiss, and dismissed approvals give no credit with the reason exposed in the evaluation and reviewer list. W3.12 (merge commit method, migration `0029`) merges an open pull request with a two-parent merge commit after rechecking write permission and the W3.10 review requirement, updates the target ref with compare-and-swap, and records the merge result and audit event in one transaction; a journaled commit OID lets reconciliation recover an interruption between ref update and database write without a second merge commit. W3.13 (squash and rebase merge methods, migration `0030`) adds squash — one commit with the merge-result tree and a composed `title (#number)` message — and rebase — head commits replayed onto the base preserving authorship, published only when the final tree matches the merge result — behind a per-repository allowed-methods setting (merge-commit only by default, admin-configurable); a disabled method is refused in the service layer with the target ref untouched, and all methods share the W3.12 permission, review, ref-verification, compare-and-swap, and journaled-reconciliation path. W3.14 (concurrent-push safety) is next.
-
-**One workstream is blocked on a decision rather than on work: W2.5b (assignees).** The parity line is `Multiple assignees limited to users with current read access`, and three things the documents do not answer each change what a page shows and what an audit record must say:
-
-1. **When "current read access" is checked** — at assignment, at every read, or both?
-2. **What happens to an existing assignment when the assignee's access is later revoked** — kept and hidden, removed, or retained and disclosed? `secrets.md`'s "a revoked credential fails on the next request" is about credentials rather than about a stored relationship, so it does not settle it.
-3. **Whether an account with no repository access may be assigned at all.** GitHub allows only collaborators, which is *narrower* than the parity line's wording — so this would make the line wrong rather than the code.
-
-The decision also fixes what a template's `assignees:` key may do, because W2.5a carries that metadata through.
-
-**The status-mapping pattern is now closed rather than merely noted.** After the omission happened twice — the comment domain, then the label domain — W2.4b added the milestone domain to **both** `api.statusFor` and `web.statusForFormError` in the same change, and a test asserts the two agree on the statuses that matter. A future domain should follow that, and the two mappings are the pair to check.
-
-**A pattern worth naming, because it has now happened twice.** The web package's `statusForFormError` and the API's `statusFor` are two mappings of the *same* domain errors to statuses, and each time a new domain is added the web mapping has been forgotten: the comment domain first, then the label domain. The symptom is always the same — a deliberate refusal answered as `422` where the API answers `409` or `403` — and only an end-to-end test finds it, because a domain unit test exercises the service rather than the transport. **The next domain should add both mappings in the same commit**, and the two are asserted to agree by a test on the pairs that matter.
-
-**How W2.2c changed the plan, and why that is recorded rather than silently done.** The previous round's plan named a React feature as the next step, on the assumption that the interactive bundle was where a browser action belonged. Reading `docs/architecture/frontend.md` decided otherwise: it requires that **"A page must be usable before hydration. The React islands enhance a working page; they do not build it"**, and the issue detail page is already server-rendered and already owns its path. So the mutation controls are server-rendered forms. The consequences are that every issue operation works with scripting disabled, and — the reason this matters for the plan — **the workstream is verifiable in the development environment**, whereas a React feature could not have been. A future workstream should apply the same reading: a control that changes something on an *existing server-rendered page* is a form; a React island is for a surface the documents assign to the client.
-
-**The issue-edit contradiction is resolved, and W2.3 is what resolved it.** The parity line `Edit issue title and body with an append-only revision record` appeared to contradict `docs/reference/events.md`, which defines no `issue.edited`. Building W2.3 showed the two are **consistent**, because the "revision record" is a domain table and the catalogue governs the audit ledger:
-
-- **The audit ledger** is the security record — who acted, on what, when, from where — and has no foreign key to the content it describes, which is what makes it outlive that content. `comment.deleted` is the only comment action the catalogue defines.
-- **A revision** is domain data: the previous text, attributed and ordered, which the UI shows as "edited". It belongs to the content and cascades with it. `comment_revisions` is that table for comments.
-
-So an edit appends a revision and writes no ledger record, which is what W2.3 does and what its tests assert. The issue parity line therefore needs a **`issue_revisions` table**, not a catalogue action — the same mechanism applied in phase 3. **No maintainer decision is required**, and this replaces the question raised in the previous round.
-
-**Two things that do need a maintainer, both raised by W2.3:**
-
-1. **The flat `GET /issues/comments/{comment_id}` path that `urls-and-identifiers.md` §3 lists is unregistered.** With no issue in the path, a comment number must be unique across the repository, which needs either a repository-scoped comment counter (a schema decision) or a global per-instance identifier (what GitHub uses). Both are contract decisions, so the path is not invented — see the note in the comment API.
-2. **`W2.2`'s issue edit still has no revision table.** W2.3 establishes the mechanism; applying it to issues means a second migration and a second history on the issue page. It is a small, well-specified change rather than an open question, and it belongs with whichever workstream next touches issues.
-
-Notes for whoever picks up W2.2b and the workstreams after it:
-
-- **The Markdown renderer is the only path by which user text becomes HTML.** An issue body, a comment, and a notification email must call `markdown.Renderer` rather than adding a second renderer or injecting a value into a template unescaped. `Render` returns `template.HTML`, which is safe **only** because the sanitizer ran and **only** as element content — never in an attribute, a URL, or a script.
-- **There is one renderer per process, and the two modes differ.** `markdown.New()` is for a standalone document; `markdown.NewEmbedded()` demotes headings one level, for a document that appears inside a page which already has an `h1`. Both are cached separately, and the mode is part of the cache key.
-- **The phase-2 schema does not exist yet.** `docs/architecture/data-model.md` puts `issues`, `issue_comments`, `labels`, `milestones`, `assignments`, `reactions`, and `timeline_events` in the Collaboration group, so W2.2 starts with a migration.
-
-Five gaps need a maintainer decision rather than more code:
-
-- **Resolved:** no workstream delivered a personal access token, which blocked phase 1's exit criteria. W1.14 now delivers the minimum a pusher needs, and the rest of the model stays with W4.8.
-- **The credential model is phase 4 (W4.8).** Until it exists, every Git transport caller resolves as anonymous.
-- **Two repository settings have no auditable type in the catalogue.** A name change needs the redirect the old path requires, and a description change needs an audit type that `docs/reference/events.md` does not define. Neither is reachable through the settings surface, and both need a decision before they are.
-- **`GITNEST_SECRET_KEY` is documented as mandatory and is not implemented — with a proposal to defer it.** `docs/architecture/secrets.md` says the process refuses to start without it, but the same document defines its purpose: "A value that the server must replay is encrypted", listing OAuth client secrets, App private keys, webhook signing secrets, SMTP passwords, object-storage secrets, SAML keys, CI secret values, and workspace secrets. **None of those exist in phase 1**, so requiring the key now would encrypt nothing while adding a mandatory step to every deployment, a value in every test, and a value that is documented as unrecoverable if lost. The proposal is to introduce it in the workstream that first stores a replayable secret. It is deliberately **not** the cause of any CSRF limitation: a CSRF token is only ever compared, so `secrets.md` requires it hashed, not encrypted, and it is stored as a SHA-256 digest.
-- **LFS has no table in the data model, and its quota is inexact because of it.** `docs/architecture/data-model.md`'s core entity map lists no LFS group, while `architecture.md` describes the object store, `urls-and-identifiers.md` gives the LFS routes as "Git LFS (phase 1)", and the parity line is P1. Both halves are now implemented with the **disk as the authoritative store**, which needs no table: an object's content is its digest, so existence is a direct path lookup rather than a walk. The outstanding consequence is `performance.md`'s `GIT-LFS-QUOTA`, specified as checked "under a transaction lock" — a per-repository counter is what that lock would be held against, and without it the quota is enforced against the bytes on disk, which two concurrent uploads can both pass. A maintainer should decide whether a counter table is added or the quota stays best-effort and documented as such.
-
-The phase-0 order, for reference: W0.1–W0.7 built the service foundation (scaffolding, configuration, PostgreSQL connectivity, the migration runner, health and readiness, structured logging, bounded shutdown); W0.8–W0.10 added the local database recipe, the integration test harness, and the CI pipeline.
+Two operator-facing facts belong with this status. First, a deployment must
+run `gitnest worker` alongside `gitnest serve`: mergeability recomputation,
+auto-merge and merge-queue evaluation, webhook delivery, and notification
+email are durable worker jobs, and without the worker mergeability stays
+unknown and those deliveries do not act. Actions additionally need
+`gitnest actions-worker`. Second, v0.1.0 (phases 0–2, Compose quick start,
+changelog) is prepared but not yet tagged; tagging and publishing it is a
+maintainer action, and the changelog's Unreleased section records what has
+landed since.
 
 ## Progress tracking
 
@@ -330,7 +325,7 @@ Three records must agree at the end of every round of work:
 
 A phase is marked implemented only when its exit criteria are met and verified; a phase with a working subset is "in progress" or "partly implemented", never "implemented".
 
-**A parity box is ticked only by the change that finishes the capability**, once its roadmap acceptance criteria pass with evidence. Never tick ahead of the work, never tick a partly finished item, never tick without evidence to show, and never leave a finished item unticked. If a ticked capability regresses, untick it in the change that reveals the regression. The CI `docs-check` job enforces the mechanical part of this rule: a ticked box whose phase has no corresponding implemented workstream fails the build.
+**A parity box is ticked only by the change that finishes the capability**, once its roadmap acceptance criteria pass with evidence. Never tick ahead of the work, never tick a partly finished item, never tick without evidence to show, and never leave a finished item unticked. If a ticked capability regresses, untick it in the change that reveals the regression.
 
 When a decision changes, update [product-goals.md](product-goals.md) and [architecture.md](architecture.md) together with this plan and the affected design document under `docs/architecture/`. Keep implemented work distinct from planned work in every document.
 

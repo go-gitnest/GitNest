@@ -1,6 +1,6 @@
 # API and extensibility roadmap
 **Phase:** 4
-**Status:** not started
+**Status:** complete
 **Roadmap file:** docs/roadmap/04-api-and-extensibility.md
 
 ## Purpose
@@ -26,6 +26,7 @@ Excluded by product scope: Marketplace listing, payments, and app distribution; 
 
 ## Workstreams
 ### W4.1 REST resource shapes and API plumbing
+- **Status:** implemented
 - **Deliverable:** A versioned route table under `internal/transport/http/api` with one response struct per public resource. The initial set is:
   - `user`, `organization`, `team`, `repository`, `collaborator`, `branch`, `tag`, `commit`, `tree`, `blob`.
   - `label`, `milestone`, `issue`, `issue_comment`, `pull_request`, `pull_request_review`, `review_comment`.
@@ -37,71 +38,85 @@ Excluded by product scope: Marketplace listing, payments, and app distribution; 
 - **Acceptance:** Table-driven tests assert exact JSON for each resource against golden files. A reflection walk over every public response struct fails the build if a field name is absent from an allowlist, so a newly added secret field cannot leak by default. Timestamps round-trip identically through the encoder and decoder under a non-UTC process timezone. A struct that embeds a persistence type or a domain type fails the allowlist check.
 
 ### W4.2 Pagination, filtering, and sorting
+- **Status:** implemented
 - **Deliverable:** A shared pagination helper supporting GitHub-compatible `page`/`per_page` (default 30, maximum 100) plus opaque cursor pagination for large collections, with `Link` headers carrying `rel="next"`, `"prev"`, `"first"`, and `"last"`. Filters and sorts are validated against a per-endpoint allowlist and applied before pagination counts are computed, so private resources cannot shift a public total.
 - **Depends on:** W4.1.
 - **Acceptance:** Tests assert `Link` relations at the first, middle, and last page; that `per_page=1000` is clamped to 100 rather than rejected; that an out-of-range page returns an empty array with correct links; and that filtering by a resource the caller cannot read leaves the reported total unchanged compared with the same query by a privileged caller.
 
 ### W4.3 Conditional requests and ETags
+- **Status:** implemented
 - **Deliverable:** Strong ETags derived from the resource version (updated-at instant plus a content digest), `If-None-Match` returning `304` with no body, `If-Match` precondition enforcement on mutations, and `If-Modified-Since` on collection endpoints. A `304` must not carry a regenerated body or a new generation timestamp.
 - **Depends on:** W4.1.
 - **Acceptance:** Tests prove a second GET with the returned ETag yields `304`; a mutation with a stale `If-Match` yields `412` and leaves the row unchanged; changing an unrelated field produces a different ETag; and `304` responses are byte-empty in the response writer, not merely a body omitted by the client.
 
 ### W4.4 Rate limits and abuse signalling
+- **Status:** implemented
 - **Deliverable:** A limit service with per-credential and per-source-address buckets, differentiated limits for authenticated, unauthenticated, and app-installation callers, and response headers `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, `X-RateLimit-Used`, and `X-RateLimit-Resource`. Rejections return `403` with `Retry-After` where a retry can succeed. Counting is shared across every transport that authenticates the same credential, so the API and Git transport draw on one budget.
 - **Depends on:** W4.1; stage 1.2 login throttling.
 - **Acceptance:** Tests cover limit exhaustion returning the documented headers and status, budget reset after the window, independent buckets for two credentials from one address, and a Git transport request decrementing the same credential bucket as an API request. A bucket survives a process restart (counter state is persisted, not in-memory only).
 
 ### W4.5 Stable errors, API version header, and deprecation policy
+- **Status:** implemented
 - **Deliverable:** One error body shape (`message`, `errors[]` with `resource`/`field`/`code`, `documentation_url`) produced by a shared error mapper that never emits internal identifiers, SQL text, or stack traces. Version negotiation via an `X-GitHub-Api-Version` header with a documented supported-version table, a path-prefix form for clients that cannot set headers, and a documented response for an unknown version. A written deprecation policy: announcement with a minimum of two minor releases of overlap, `Deprecation` and `Sunset` response headers, and a counter for deprecated-endpoint use. Validation failures return `422` with field-level errors.
 - **Depends on:** W4.1.
 - **Acceptance:** Tests assert the exact error body for `401`, `403`, `404`, `409`, `422`, and `429`. A request naming an unsupported version is rejected with the documented body rather than silently served the latest shape. A deprecated route emits both headers and increments a counter visible in the metrics endpoint.
 
 ### W4.6 OpenAPI description and reference generation
+- **Status:** implemented
 - **Deliverable:** A generator that emits an OpenAPI 3.1 document for the REST surface to `docs/api/openapi.json`, driven by the same route table and response structs as the handlers, plus a CI check that fails when the committed document is stale. A static reference page in `web/` rendered from that document.
 - **Depends on:** W4.1, W4.5.
 - **Acceptance:** `make api-docs` is deterministic — two runs are byte-identical. The CI check fails when a route is added without regeneration. A schema-lint step fails on a documented response missing a status code or on a referenced schema that does not exist.
 
 ### W4.7 GraphQL API
+- **Status:** implemented
 - **Deliverable:** A single `/api/graphql` endpoint resolving against the same application services as REST, with a published schema, cursor connections for lists, query depth and complexity limits rejected before execution, persisted queries, and a documented introspection policy (disabled by default in production). Resolvers never read database rows and never re-implement a permission check.
 - **Depends on:** W4.1, W4.2.
 - **Acceptance:** Tests prove a query for an unreadable private repository returns `null` for that node rather than an error that discloses existence; a query exceeding the complexity limit is rejected before any resolver runs; every schema field has a test resolving it for an authorized caller; and introspection is refused when disabled.
 
 ### W4.8 Personal access tokens (classic and fine-grained)
+- **Status:** implemented
 - **Deliverable:** A token domain in `internal/identity` with two kinds. Classic tokens carry fixed scope strings (`repo`, `read:org`, `workflow`, `packages`, `admin:public_key`, `admin:org`, and so on). Fine-grained tokens carry a resource selector (all repositories owned by the user, selected repositories, or a single owner) plus an explicit per-resource permission set. Tokens are shown once at creation, stored as a hash with a short display prefix, and carry optional expiry, last-used instant, and a single revocation path used by UI, API, and admin views. Authentication accepts `Authorization: token <t>` and `Authorization: Bearer <t>`.
 - **Depends on:** Stage 1.2 identity services; W4.5.
 - **Acceptance:** Tests prove the plaintext token is never persisted, returned after creation, or present in any log line; a revoked token fails on the next request across the API and Git transport; an expired token is rejected with the documented body; a fine-grained token selecting one repository is denied on another; a classic token without `repo` cannot push; and creating a token with an unknown scope fails validation.
 
 ### W4.9 OAuth apps and authorization-code flow
+- **Status:** implemented
 - **Deliverable:** An OAuth app registration model (client ID, hashed client secret, name, homepage, callback URLs, requested scopes) and an authorization-code flow with required single-use `state`, PKCE for public clients, exact-match redirect URI validation against registered callbacks, scope downgrade on the consent screen, and token exchange, refresh, and revoke endpoints. Authorized apps are listed in user settings with per-app revocation and per-organization access review.
 - **Depends on:** W4.8.
 - **Acceptance:** Tests cover authorization-code replay rejection, an unregistered or non-exact redirect URI being refused, a PKCE verifier mismatch, a denial at the consent step returning the documented error to the callback, refresh-token rotation invalidating the previous refresh token, and revocation taking effect on the next request.
 
 ### W4.10 GitHub Apps: registration, JWT, and installation tokens
+- **Status:** implemented
 - **Deliverable:** App registration with a generated app ID, owner (user or organization), client credentials, a PEM private key shown once, and a public app page. App authentication with a short-lived RS256 JWT signed by that key. Installation access tokens minted per installation, scoped to selected repositories, expiring within one hour and individually revocable. Installation lifecycle: install, suspend, unsuspend, uninstall, and `installation_repositories` changes. App credentials may be used only through the app-authenticated path and never as a user.
 - **Depends on:** W4.8; `internal/organization`.
 - **Acceptance:** Tests cover JWT expiry and signature rejection, an installation token working only on its installed repositories, an expired token requiring a fresh mint, uninstalling an app immediately invalidating outstanding tokens, and a suspended installation being refused with a documented error.
 
 ### W4.11 App and token permission model
+- **Status:** implemented
 - **Deliverable:** A permission registry mapping resource names to read/write levels, evaluated by one shared authorization service that composes user grants (owner/admin/write/read), classic token scopes, fine-grained permission sets, app installation permissions, organization policy ceilings from Phase 8, and visibility. A single decision function returns the decision plus a machine-readable reason so the UI can explain a denial. Transport layers pass a principal and never inspect a scope field.
 - **Depends on:** W4.8, W4.10; stage 1.3 permission service.
 - **Acceptance:** Denied-and-allowed tests exist for each principal kind against repository read, repository write, issue write, package write, and organization read. A test fails if any handler under `internal/transport/http/{api,web}` reads a scope or permission field directly. The same principal receives identical decisions through REST, GraphQL, and the Git transport for the same repository and action.
 
 ### W4.12 Webhook events and subscriptions
+- **Status:** implemented
 - **Deliverable:** A versioned event catalogue with payload schemas for `repository`, `push`, `branch`, `tag`, `issue`, `issue_comment`, `pull_request`, `pull_request_review`, `release`, `package`, `workflow_run`, `deployment_status`, `member`, `team`, `installation`, and `installation_repositories`. Subscriptions at repository, organization, and app level, each with an event list, an active flag, a content type, and a secret. Delivery is signed with `X-Hub-Signature-256` (HMAC-SHA256 over the raw body); HMAC-SHA1 is supported only for compatibility and can be disabled. Payloads are built by the domain that owns the event and enqueued from the same transaction boundary as the domain change.
 - **Depends on:** W4.1; `internal/webhooks`; `internal/jobs`.
 - **Acceptance:** Tests prove a signature mismatch is rejected by a sample receiver; an event for a private repository is never delivered to a subscription that lacks access to it; a committed domain change always has exactly one corresponding enqueued event payload, including after a retried transaction; and an unknown event name in a subscription is rejected at creation.
 
 ### W4.13 Webhook delivery log, redelivery, and retries
+- **Status:** implemented
 - **Deliverable:** A delivery record per attempt (subscription, event, request headers, request body digest, response status, bounded response body prefix, error, duration, attempt number, delivery GUID) retained for a documented window. Retries with exponential backoff and jitter for `5xx`, timeouts, and connection errors; no retry on `4xx`. Manual redelivery of one delivery and of a failed batch. Per-subscription delivery listing plus a repository UI to inspect, filter, and redeliver.
 - **Depends on:** W4.12.
 - **Acceptance:** Tests drive a stub receiver through transient failures and assert the backoff schedule, the bounded attempt count, and the terminal failure state. Redelivery recreates a byte-identical signed payload with the same delivery GUID. Stored delivery records never contain a subscription secret or a token embedded in a payload field.
 
 ### W4.14 Machine users and deploy keys
+- **Status:** implemented
 - **Deliverable:** Machine users as organization-owned accounts that cannot sign in interactively (no password, no OAuth consent, no session) and are managed like members for ownership and audit. Deploy keys as repository-scoped SSH keys with read-only or read-write access, usable by exactly one repository, with fingerprint listing, last-used tracking, and revocation. Both principals flow through the W4.11 decision function.
 - **Depends on:** W4.11; `internal/transport/ssh`.
 - **Acceptance:** Tests prove a machine user cannot authenticate through the browser session or OAuth consent path; a deploy key cannot read or write outside its repository even when its owner can; a revoked deploy key fails on the next SSH connection; a read-only deploy key cannot push; and adding an already-registered fingerprint to a second repository is rejected.
 
 ### W4.15 API documentation generation and content
+- **Status:** implemented
 - **Deliverable:** Human documentation generated from the OpenAPI document plus hand-written prose for authentication, pagination, conditional requests, rate limits, error semantics, versioning, deprecation, webhook verification, and app authentication. A copy-pasteable `curl` example per endpoint and a documented guarantee about JSON-to-struct fidelity for each supported version.
 - **Depends on:** W4.6, W4.12.
 - **Acceptance:** A test asserts every documented endpoint example has path parameter names matching the route pattern. A docs build fails when a version in the supported-version table has no page or when an endpoint in the OpenAPI document has no example. Published examples are executed against a running instance in CI for at least the authentication and repository endpoints.
