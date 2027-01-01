@@ -763,11 +763,11 @@ func (c requestContext) renderError(status int, titleID, bodyID string) {
 	buffer := &strings.Builder{}
 	selected, found := c.handler.templateFor("error.html", catalogue)
 	if !found {
-		http.Error(c.writer, "internal error", http.StatusInternalServerError)
+		http.Error(c.writer, catalogue.T(i18n.IDErrorInternal), http.StatusInternalServerError)
 		return
 	}
 	if err := selected.ExecuteTemplate(buffer, "layout.html", data); err != nil {
-		http.Error(c.writer, "internal error", http.StatusInternalServerError)
+		http.Error(c.writer, catalogue.T(i18n.IDErrorInternal), http.StatusInternalServerError)
 		return
 	}
 

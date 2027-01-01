@@ -227,24 +227,24 @@ func (h *AppHandler) shellFor(area string) http.HandlerFunc {
 
 		payload, err := h.bootPayload(r, catalogue, area)
 		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			http.Error(w, catalogue.T(i18n.IDErrorInternal), http.StatusInternalServerError)
 			return
 		}
 		encoded, err := json.Marshal(payload)
 		if err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			http.Error(w, catalogue.T(i18n.IDErrorInternal), http.StatusInternalServerError)
 			return
 		}
 		page.BootJSON = template.JS(encoded)
 
 		selected, found := h.template(catalogue)
 		if !found {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			http.Error(w, catalogue.T(i18n.IDErrorInternal), http.StatusInternalServerError)
 			return
 		}
 		buffer := &strings.Builder{}
 		if err := selected.ExecuteTemplate(buffer, "app.html", page); err != nil {
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			http.Error(w, catalogue.T(i18n.IDErrorInternal), http.StatusInternalServerError)
 			return
 		}
 
