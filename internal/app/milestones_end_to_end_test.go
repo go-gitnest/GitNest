@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The milestone surfaces end to end.
@@ -29,6 +30,9 @@ func (e issueEndToEnd) issueMilestonePath(issueNumber int) string {
 // TestCreatingAMilestoneFromThePage is the parity line "Milestones with title, description, due date, and
 // open/closed state".
 func TestCreatingAMilestoneFromThePage(t *testing.T) {
+	// A due date relative to today, so the not-overdue assertion below does
+	// not expire with the calendar.
+	dueOn := time.Now().AddDate(1, 0, 0).Format("2006-01-02")
 	world := issueInstance(t)
 
 	// 1. The page offers the management controls, because the owner holds write.
@@ -49,7 +53,7 @@ func TestCreatingAMilestoneFromThePage(t *testing.T) {
 		"action":                "milestone.create",
 		"milestone_title":       "Version 1.0",
 		"milestone_description": "The first release",
-		"milestone_due_on":      "2026-12-31",
+		"milestone_due_on":      dueOn,
 	})
 	if response.StatusCode != http.StatusSeeOther {
 		t.Fatalf("creating a milestone = %d, want 303\n%s", response.StatusCode, bodyOf(t, response))
@@ -60,7 +64,7 @@ func TestCreatingAMilestoneFromThePage(t *testing.T) {
 	// 3. The page shows all four fields the parity line names.
 	_, listed, _ := getTextWithCookie(t, world.base+location, world.cookie)
 	for _, want := range []string{
-		"Version 1.0", "The first release", "2026-12-31",
+		"Version 1.0", "The first release", dueOn,
 	} {
 		if !strings.Contains(listed, want) {
 			t.Errorf("the page does not show %q:\n%s", want, listed)
@@ -87,7 +91,7 @@ func TestCreatingAMilestoneFromThePage(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("the API lists %d milestones, want 1", len(items))
 	}
-	if items[0]["title"] != "Version 1.0" || items[0]["due_on"] != "2026-12-31" {
+	if items[0]["title"] != "Version 1.0" || items[0]["due_on"] != dueOn {
 		t.Errorf("the API payload is %v", items[0])
 	}
 	if items[0]["state"] != "open" {
