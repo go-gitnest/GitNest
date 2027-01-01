@@ -272,6 +272,7 @@ const (
 	IDErrorNotFoundBody  = "error.not_found.body"
 	IDErrorUnavailable   = "error.unavailable.title"
 	IDErrorUnavailableIn = "error.unavailable.body"
+	IDErrorInternal      = "error.internal"
 
 	// The application shell's own strings.
 	//
@@ -680,6 +681,7 @@ var enUS = map[string]string{
 	IDErrorNotFoundBody:  "There is nothing here, or you do not have access to it.",
 	IDErrorUnavailable:   "Temporarily unavailable",
 	IDErrorUnavailableIn: "The server could not read the repository just now.",
+	IDErrorInternal:      "internal error",
 
 	IDAppName:                 "GitNest",
 	IDAppLoading:              "Loading…",

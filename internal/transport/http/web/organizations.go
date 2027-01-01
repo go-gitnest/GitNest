@@ -101,7 +101,7 @@ func (h *Handler) organizationCreate(w http.ResponseWriter, r *http.Request) {
 		Create(context.Context, organizations.CreateInput) (organizations.Organization, error)
 	}).Create(r.Context(), organizations.CreateInput{Actor: repository.User(user.ID, user.IsAdmin), Login: strings.TrimSpace(r.FormValue("login")), DisplayName: r.FormValue("name"), Bio: r.FormValue("bio"), Location: r.FormValue("location"), Website: r.FormValue("website"), Request: formRequestContext(r)})
 	if err != nil {
-		c.renderError(http.StatusUnprocessableEntity, "Create organization", err.Error())
+		c.renderError(http.StatusUnprocessableEntity, i18n.IDOrganizationCreateTitle, err.Error())
 		return
 	}
 	http.Redirect(w, r, "/orgs/"+org.Login, http.StatusSeeOther)
