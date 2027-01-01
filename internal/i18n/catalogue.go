@@ -38,21 +38,34 @@ const (
 	IDNavSkipToContent = "nav.skip_to_content"
 	IDNavRepositories  = "nav.repositories"
 
-	IDNotificationsHeading     = "notifications.heading"
-	IDNotificationsSignIn      = "notifications.sign_in"
-	IDNotificationsInvalid     = "notifications.invalid"
-	IDEmailSettingsHeading     = "email_settings.heading"
-	IDEmailSettingsEnabled     = "email_settings.enabled"
-	IDEmailSettingsDigest      = "email_settings.digest"
-	IDEmailSettingsDigestOff   = "email_settings.digest_off"
-	IDEmailSettingsDigestDaily = "email_settings.digest_daily"
-	IDEmailSettingsSave        = "email_settings.save"
-	IDEmailSettingsInvalid     = "email_settings.invalid"
-	IDSSHKeysHeading           = "ssh_keys.heading"
-	IDSSHKeysInvalidForm       = "ssh_keys.invalid_form"
-	IDSSHKeysInvalidKey        = "ssh_keys.invalid_key"
-	IDSSHKeysInvalidTitle      = "ssh_keys.invalid_title"
-	IDSSHKeysDuplicate         = "ssh_keys.duplicate"
+	IDNotificationsHeading = "notifications.heading"
+	IDNotificationsSignIn  = "notifications.sign_in"
+	IDNotificationsInvalid = "notifications.invalid"
+
+	// The notification e-mail the dispatcher sends. The subject has a
+	// separate entry for a digest rather than a suffix appended to one
+	// message, so each form is a whole sentence a translator can reorder.
+	IDNotificationsEmailSubjectOne  = "notifications.email.subject_one"
+	IDNotificationsEmailSubjectMany = "notifications.email.subject_many"
+	IDNotificationsEmailGreeting    = "notifications.email.greeting"
+	IDNotificationsEmailSingle      = "notifications.email.single"
+	IDNotificationsEmailMany        = "notifications.email.many"
+	IDNotificationsEmailItem        = "notifications.email.item"
+	IDNotificationsEmailReplyLink   = "notifications.email.reply_link"
+	IDNotificationsEmailUnsubscribe = "notifications.email.unsubscribe_thread"
+	IDNotificationsEmailInbox       = "notifications.email.inbox"
+	IDEmailSettingsHeading          = "email_settings.heading"
+	IDEmailSettingsEnabled          = "email_settings.enabled"
+	IDEmailSettingsDigest           = "email_settings.digest"
+	IDEmailSettingsDigestOff        = "email_settings.digest_off"
+	IDEmailSettingsDigestDaily      = "email_settings.digest_daily"
+	IDEmailSettingsSave             = "email_settings.save"
+	IDEmailSettingsInvalid          = "email_settings.invalid"
+	IDSSHKeysHeading                = "ssh_keys.heading"
+	IDSSHKeysInvalidForm            = "ssh_keys.invalid_form"
+	IDSSHKeysInvalidKey             = "ssh_keys.invalid_key"
+	IDSSHKeysInvalidTitle           = "ssh_keys.invalid_title"
+	IDSSHKeysDuplicate              = "ssh_keys.duplicate"
 
 	IDActivityHeading = "activity.heading"
 	IDActivityBy      = "activity.by"
@@ -398,6 +411,15 @@ var enUS = map[string]string{
 	IDNotificationsHeading:                  "Notifications",
 	IDNotificationsSignIn:                   "Sign in to view your notifications.",
 	IDNotificationsInvalid:                  "Check the notification action or page and try again.",
+	IDNotificationsEmailSubjectOne:          "GitNest notification",
+	IDNotificationsEmailSubjectMany:         "GitNest notifications",
+	IDNotificationsEmailGreeting:            "Hello %s,",
+	IDNotificationsEmailSingle:              "You have a new GitNest notification in %s: %s (%s).",
+	IDNotificationsEmailMany:                "You have %d new GitNest notifications.",
+	IDNotificationsEmailItem:                "- %s: %s (%s)",
+	IDNotificationsEmailReplyLink:           "Reply link: %s",
+	IDNotificationsEmailUnsubscribe:         "Unsubscribe from this thread: %s",
+	IDNotificationsEmailInbox:               "Notification inbox: %s/notifications",
 	IDEmailSettingsHeading:                  "Email notification settings",
 	IDEmailSettingsEnabled:                  "Send me notification email",
 	IDEmailSettingsDigest:                   "Delivery mode",

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-gitnest/GitNest/internal/i18n"
 	"github.com/go-gitnest/GitNest/internal/repository"
 )
 
@@ -525,15 +526,22 @@ func (d *Dispatcher) backoff(attempt int64) time.Duration {
 }
 
 func (d *Dispatcher) message(items []outboxItem) EmailMessage {
+	// The outbox carries no per-account locale, so the e-mail reads the
+	// instance default catalogue; the strings still resolve through the
+	// catalogue rather than living here, so a locale on the outbox row is
+	// the only change a translated e-mail needs.
+	catalogue := i18n.Default()
 	first := items[0]
 	var body strings.Builder
-	fmt.Fprintf(&body, "Hello %s,\n\n", first.Username)
+	fmt.Fprintf(&body, "%s\n\n", catalogue.T(i18n.IDNotificationsEmailGreeting, first.Username))
+	subject := catalogue.T(i18n.IDNotificationsEmailSubjectOne)
 	if len(items) == 1 {
-		fmt.Fprintf(&body, "You have a new GitNest notification in %s: %s (%s).\n", first.Repository, first.Title, first.Reason)
+		fmt.Fprintln(&body, catalogue.T(i18n.IDNotificationsEmailSingle, first.Repository, first.Title, first.Reason))
 	} else {
-		fmt.Fprintf(&body, "You have %d new GitNest notifications.\n", len(items))
+		subject = catalogue.T(i18n.IDNotificationsEmailSubjectMany)
+		fmt.Fprintln(&body, catalogue.T(i18n.IDNotificationsEmailMany, len(items)))
 		for _, item := range items {
-			fmt.Fprintf(&body, "- %s: %s (%s)\n", item.Repository, item.Title, item.Reason)
+			fmt.Fprintln(&body, catalogue.T(i18n.IDNotificationsEmailItem, item.Repository, item.Title, item.Reason))
 		}
 	}
 	for _, item := range items {
@@ -542,24 +550,17 @@ func (d *Dispatcher) message(items []outboxItem) EmailMessage {
 		}
 		if d.signer != nil {
 			if reply, err := d.signer.ReplyLink(d.publicURL, item.UserID, item.ThreadID); err == nil {
-				fmt.Fprintf(&body, "Reply link: %s\n", reply)
+				fmt.Fprintln(&body, catalogue.T(i18n.IDNotificationsEmailReplyLink, reply))
 			}
 			if unsubscribe, err := d.signer.UnsubscribeLink(d.publicURL, item.UserID, item.ThreadID); err == nil {
-				fmt.Fprintf(&body, "Unsubscribe from this thread: %s\n", unsubscribe)
+				fmt.Fprintln(&body, catalogue.T(i18n.IDNotificationsEmailUnsubscribe, unsubscribe))
 			}
 		}
 	}
 	if d.publicURL != "" {
-		fmt.Fprintf(&body, "\nNotification inbox: %s/notifications\n", d.publicURL)
+		fmt.Fprintf(&body, "\n%s\n", catalogue.T(i18n.IDNotificationsEmailInbox, d.publicURL))
 	}
-	return EmailMessage{To: first.Email, Subject: fmt.Sprintf("GitNest notification%s", plural(len(items))), Body: body.String()}
-}
-
-func plural(count int) string {
-	if count == 1 {
-		return ""
-	}
-	return "s"
+	return EmailMessage{To: first.Email, Subject: subject, Body: body.String()}
 }
 
 func truncateError(value string) string {

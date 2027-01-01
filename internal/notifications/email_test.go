@@ -64,4 +64,24 @@ func TestDispatcherBackoffIsBounded(t *testing.T) {
 	if !strings.Contains(message.Body, "2 new GitNest notifications") {
 		t.Errorf("digest body = %q", message.Body)
 	}
+	if message.Subject != "GitNest notifications" {
+		t.Errorf("digest subject = %q", message.Subject)
+	}
+}
+
+func TestDispatcherMessageText(t *testing.T) {
+	d := NewDispatcher(nil, nil)
+	single := d.message([]outboxItem{{Username: "alice", Email: "alice@example.com", Repository: "repo", Title: "issue", Reason: "mentioned"}})
+	if single.Subject != "GitNest notification" {
+		t.Errorf("single subject = %q", single.Subject)
+	}
+	want := "Hello alice,\n\nYou have a new GitNest notification in repo: issue (mentioned).\n"
+	if single.Body != want {
+		t.Errorf("single body = %q, want %q", single.Body, want)
+	}
+	digest := d.message([]outboxItem{{Username: "alice", Email: "alice@example.com", Repository: "repo", Title: "issue", Reason: "mentioned"}, {Username: "alice", Email: "alice@example.com", Repository: "repo", Title: "other", Reason: "commented"}})
+	want = "Hello alice,\n\nYou have 2 new GitNest notifications.\n- repo: issue (mentioned)\n- repo: other (commented)\n"
+	if digest.Body != want {
+		t.Errorf("digest body = %q, want %q", digest.Body, want)
+	}
 }
